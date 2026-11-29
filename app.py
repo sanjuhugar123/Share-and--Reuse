@@ -31,6 +31,10 @@ def create_app(config_class=Config):
 
     db.init_app(app)
 
+    # Create database tables (including on Vercel cold starts)
+    with app.app_context():
+        db.create_all()
+
     # Auth helper decorators
     def login_required(f):
         @wraps(f)
