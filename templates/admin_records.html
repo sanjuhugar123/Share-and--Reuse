@@ -1,0 +1,586 @@
+{% extends "base.html" %}
+
+{% block content %}
+
+<div class="container mt-4 mb-5">
+
+    <div class="d-flex justify-content-between align-items-center flex-wrap mb-4">
+        <div>
+            <h2 class="fw-bold">Admin Management</h2>
+            <p class="text-muted mb-0">Manage Share & Reuse platform records</p>
+        </div>
+
+        <a href="{{ url_for('admin_dashboard') }}" class="btn btn-dark">
+            ← Dashboard
+        </a>
+    </div>
+
+    <!-- PAGE TITLE -->
+    <div class="card shadow-sm border-0 mb-4">
+        <div class="card-body">
+            <h4 class="mb-1">
+                {% if record_type == 'users' %}
+                    User Management
+                {% elif record_type == 'donors' %}
+                    Donor Management
+                {% elif record_type == 'organizations' %}
+                    Organization Management
+                {% elif record_type == 'verified_orgs' %}
+                    Verified Organizations
+                {% elif record_type == 'pending_orgs' %}
+                    Pending Organizations
+                {% elif record_type == 'donations' %}
+                    Donation Management
+                {% elif record_type == 'available' %}
+                    Available Donations
+                {% elif record_type == 'requested' %}
+                    Requested Donations
+                {% elif record_type == 'accepted' %}
+                    Accepted Donations
+                {% elif record_type == 'in_transit' %}
+                    Donations In Transit
+                {% elif record_type == 'completed' %}
+                    Completed Donations
+                {% elif record_type == 'cancelled' %}
+                    Cancelled Donations
+                {% elif record_type == 'expired' %}
+                    Expired Donations
+                {% elif record_type == 'food' %}
+                    Food Donations
+                {% elif record_type == 'clothes' %}
+                    Clothes Donations
+                {% elif record_type == 'donor_analytics' %}
+                    Donor Analytics
+                {% elif record_type == 'reports' %}
+                    Reports & Complaints
+                {% else %}
+                    Records
+                {% endif %}
+            </h4>
+
+            <p class="text-muted mb-0">
+                {{ records|length }} record(s) found
+            </p>
+        </div>
+    </div>
+
+
+    <!-- FILTER SECTION -->
+    {% if record_type in ['users', 'organizations', 'donations', 'reports'] %}
+
+    <div class="card shadow-sm border-0 mb-4">
+        <div class="card-body">
+
+            <form method="GET" class="row g-3">
+
+                {% if record_type in ['users', 'organizations', 'donations'] %}
+                <div class="col-md-4">
+                    <input
+                        type="text"
+                        name="search"
+                        class="form-control"
+                        placeholder="Search..."
+                        value="{{ search|default('') }}">
+                </div>
+                {% endif %}
+
+
+                {% if record_type == 'users' %}
+                <div class="col-md-3">
+                    <select name="role" class="form-select">
+                        <option value="">All Roles</option>
+                        <option value="donor" {% if role_filter == 'donor' %}selected{% endif %}>Donor</option>
+                        <option value="organization" {% if role_filter == 'organization' %}selected{% endif %}>Organization</option>
+                        <option value="admin" {% if role_filter == 'admin' %}selected{% endif %}>Admin</option>
+                    </select>
+                </div>
+
+                <div class="col-md-3">
+                    <select name="status" class="form-select">
+                        <option value="">All Status</option>
+                        <option value="active" {% if status_filter == 'active' %}selected{% endif %}>Active</option>
+                        <option value="inactive" {% if status_filter == 'inactive' %}selected{% endif %}>Inactive</option>
+                    </select>
+                </div>
+                {% endif %}
+
+
+                {% if record_type == 'organizations' %}
+                <div class="col-md-4">
+                    <select name="verification" class="form-select">
+                        <option value="">All Organizations</option>
+                        <option value="verified" {% if verification_filter == 'verified' %}selected{% endif %}>Verified</option>
+                        <option value="pending" {% if verification_filter == 'pending' %}selected{% endif %}>Pending</option>
+                    </select>
+                </div>
+                {% endif %}
+
+
+                {% if record_type == 'donations' %}
+                <div class="col-md-3">
+                    <select name="status" class="form-select">
+                        <option value="">All Statuses</option>
+                        <option value="available" {% if status_filter == 'available' %}selected{% endif %}>Available</option>
+                        <option value="requested" {% if status_filter == 'requested' %}selected{% endif %}>Requested</option>
+                        <option value="accepted" {% if status_filter == 'accepted' %}selected{% endif %}>Accepted</option>
+                        <option value="in_transit" {% if status_filter == 'in_transit' %}selected{% endif %}>In Transit</option>
+                        <option value="completed" {% if status_filter == 'completed' %}selected{% endif %}>Completed</option>
+                        <option value="cancelled" {% if status_filter == 'cancelled' %}selected{% endif %}>Cancelled</option>
+                        <option value="expired" {% if status_filter == 'expired' %}selected{% endif %}>Expired</option>
+                    </select>
+                </div>
+
+                <div class="col-md-2">
+                    <select name="category" class="form-select">
+                        <option value="">All Categories</option>
+                        <option value="food" {% if category_filter == 'food' %}selected{% endif %}>Food</option>
+                        <option value="clothes" {% if category_filter == 'clothes' %}selected{% endif %}>Clothes</option>
+                    </select>
+                </div>
+                {% endif %}
+
+
+                {% if record_type == 'reports' %}
+                <div class="col-md-4">
+                    <select name="status" class="form-select">
+                        <option value="">All Statuses</option>
+                        <option value="pending" {% if status_filter == 'pending' %}selected{% endif %}>Pending</option>
+                        <option value="resolved" {% if status_filter == 'resolved' %}selected{% endif %}>Resolved</option>
+                        <option value="dismissed" {% if status_filter == 'dismissed' %}selected{% endif %}>Dismissed</option>
+                    </select>
+                </div>
+                {% endif %}
+
+                <div class="col-md-2">
+                    <button class="btn btn-primary w-100" type="submit">
+                        Filter
+                    </button>
+                </div>
+
+                <div class="col-md-2">
+                    <a href="{{ url_for('admin_records', record_type=record_type) }}"
+                       class="btn btn-outline-secondary w-100">
+                        Reset
+                    </a>
+                </div>
+
+            </form>
+
+        </div>
+    </div>
+
+    {% endif %}
+
+
+    <!-- USERS -->
+    {% if record_type in ['users', 'donors'] %}
+
+    <div class="card border-0 shadow-sm">
+        <div class="card-body table-responsive">
+
+            <table class="table table-hover align-middle">
+                <thead class="table-dark">
+                    <tr>
+                        <th>ID</th>
+                        <th>Name</th>
+                        <th>Email</th>
+                        <th>Phone</th>
+                        <th>Role</th>
+                        <th>Account Details</th>
+                        <th>Location</th>
+                        <th>Status</th>
+                        <th>Registered</th>
+                        {% if record_type == 'users' %}
+                        <th>Action</th>
+                        {% endif %}
+                    </tr>
+                </thead>
+
+                <tbody>
+                {% for user in records %}
+                    <tr>
+                        <td>{{ user.id }}</td>
+                        <td>{{ user.full_name }}</td>
+                        <td>{{ user.email }}</td>
+                        <td>{{ user.phone or 'N/A' }}</td>
+                        <td>
+                            <span class="badge bg-info text-dark">
+                                {{ user.role }}
+                            </span>
+                        </td>
+                        <td>
+                            {% if user.role == 'donor' and user.donor_type %}
+                                {{ user.donor_type.replace('_', ' ').title() }}
+                            {% elif user.role == 'organization' and user.organization %}
+                                {{ user.organization.org_name }}<br>
+                                <small class="text-muted">{{ user.organization.org_type.replace('_', ' ').title() }}</small>
+                            {% else %}
+                                {{ user.role.title() }}
+                            {% endif %}
+                        </td>
+                        <td>
+                            {{ user.address or 'N/A' }}<br>
+                            <small class="text-muted">{{ user.city or 'N/A' }}</small>
+                        </td>
+                        <td>
+                            {% if user.is_active %}
+                                <span class="badge bg-success">Active</span>
+                            {% else %}
+                                <span class="badge bg-danger">Inactive</span>
+                            {% endif %}
+                        </td>
+                        <td>
+                            {{ user.created_at.strftime('%d-%m-%Y') if user.created_at else 'N/A' }}
+                        </td>
+
+                        {% if record_type == 'users' %}
+                        <td>
+                            {% if user.role != 'admin' %}
+                            <form method="POST"
+                                  action="{{ url_for('admin_toggle_user', user_id=user.id) }}"
+                                  onsubmit="return confirm('Change this user status?');">
+
+                                <button type="submit"
+                                        class="btn btn-sm {% if user.is_active %}btn-danger{% else %}btn-success{% endif %}">
+                                    {% if user.is_active %}
+                                        Deactivate
+                                    {% else %}
+                                        Activate
+                                    {% endif %}
+                                </button>
+                            </form>
+                            {% else %}
+                                <span class="text-muted">Protected</span>
+                            {% endif %}
+                        </td>
+                        {% endif %}
+                    </tr>
+                {% else %}
+                    <tr>
+                        <td colspan="10" class="text-center text-muted">
+                            No users found.
+                        </td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+
+        </div>
+    </div>
+
+    {% endif %}
+
+
+    <!-- ORGANIZATIONS -->
+    {% if record_type in ['organizations', 'verified_orgs', 'pending_orgs'] %}
+
+    <div class="card shadow-sm border-0">
+        <div class="card-body table-responsive">
+
+            <table class="table table-hover align-middle">
+                <thead class="table-dark">
+                    <tr>
+                        <th>ID</th>
+                        <th>Organization</th>
+                        <th>Contact</th>
+                        <th>Email / Phone</th>
+                        <th>Type</th>
+                        <th>Registration</th>
+                        <th>Location</th>
+                        <th>Accepts</th>
+                        <th>Verification</th>
+                        <th>Action</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+                {% for org in records %}
+                    <tr>
+                        <td>{{ org.id }}</td>
+                        <td>{{ org.org_name }}</td>
+                        <td>
+                            {{ org.user.full_name if org.user else 'N/A' }}
+                        </td>
+                        <td>
+                            {{ org.user.email if org.user else 'N/A' }}<br>
+                            <small class="text-muted">{{ org.user.phone if org.user else '' }}</small>
+                        </td>
+                        <td>{{ org.org_type or 'N/A' }}</td>
+                        <td>
+                            {{ org.registration_no or 'N/A' }}
+                        </td>
+                        <td>
+                            {{ org.user.address if org.user and org.user.address else 'N/A' }}<br>
+                            <small class="text-muted">{{ org.user.city if org.user and org.user.city else '' }}</small>
+                        </td>
+                        <td>
+                            {% if org.accepts_food %}<span class="badge bg-warning text-dark">Food</span>{% endif %}
+                            {% if org.accepts_clothes %}<span class="badge bg-primary">Clothes</span>{% endif %}
+                            {% if org.accepts_damaged_clothes %}<span class="badge bg-secondary">Textile recycling</span>{% endif %}
+                        </td>
+                        <td>
+                            {% if org.is_verified %}
+                                <span class="badge bg-success">Verified</span>
+                            {% else %}
+                                <span class="badge bg-warning text-dark">Pending</span>
+                            {% endif %}
+                        </td>
+                        <td>
+                            {% if not org.is_verified %}
+                            <form method="POST"
+                                  action="{{ url_for('admin_verify_org', org_id=org.id) }}"
+                                  onsubmit="return confirm('Verify this organization?');">
+
+                                <button type="submit" class="btn btn-sm btn-success">
+                                    Verify
+                                </button>
+                            </form>
+                            {% else %}
+                                <span class="text-success">Approved</span>
+                            {% endif %}
+                        </td>
+                    </tr>
+                {% else %}
+                    <tr>
+                        <td colspan="10" class="text-center text-muted">
+                            No organizations found.
+                        </td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+
+        </div>
+    </div>
+
+    {% endif %}
+
+
+    <!-- DONATIONS -->
+    {% if record_type in [
+        'donations', 'available', 'requested', 'accepted',
+        'in_transit', 'completed', 'cancelled', 'expired',
+        'food', 'clothes'
+    ] %}
+
+    <div class="card shadow-sm border-0">
+        <div class="card-body table-responsive">
+
+            <table class="table table-hover align-middle">
+
+                <thead class="table-dark">
+                    <tr>
+                        <th>ID</th>
+                        <th>Title</th>
+                        <th>Category</th>
+                        <th>Quantity</th>
+                        <th>City</th>
+                        <th>Donor</th>
+                        <th>Status</th>
+                        <th>Created</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+
+                {% for donation in records %}
+
+                    <tr>
+                        <td>{{ donation.id }}</td>
+                        <td>{{ donation.title }}</td>
+                        <td>
+                            <span class="badge bg-info text-dark">
+                                {{ donation.category }}
+                            </span>
+                        </td>
+                        <td>
+                            {{ donation.quantity }}
+                            {{ donation.quantity_unit }}
+                        </td>
+                        <td>{{ donation.city or 'N/A' }}</td>
+                        <td>
+                            {{ donation.donor.full_name if donation.donor else 'N/A' }}
+                        </td>
+                        <td>
+                            <span class="badge
+                                {% if donation.status == 'completed' %}bg-success
+                                {% elif donation.status == 'cancelled' %}bg-danger
+                                {% elif donation.status == 'in_transit' %}bg-primary
+                                {% elif donation.status == 'accepted' %}bg-info text-dark
+                                {% else %}bg-warning text-dark{% endif %}">
+                                {{ donation.status.replace('_', ' ').title() }}
+                            </span>
+                        </td>
+                        <td>
+                            {{ donation.created_at.strftime('%d-%m-%Y') if donation.created_at else 'N/A' }}
+                        </td>
+                    </tr>
+
+                {% else %}
+                    <tr>
+                        <td colspan="8" class="text-center text-muted">
+                            No donations found.
+                        </td>
+                    </tr>
+                {% endfor %}
+
+                </tbody>
+            </table>
+
+            <div class="mt-3">
+                <a href="{{ url_for('admin_export_donations') }}"
+                   class="btn btn-success">
+                    Download CSV
+                </a>
+            </div>
+
+        </div>
+    </div>
+
+    {% endif %}
+
+
+    <!-- DONOR ANALYTICS -->
+    {% if record_type == 'donor_analytics' %}
+
+    <div class="card shadow-sm border-0">
+        <div class="card-body table-responsive">
+
+            <table class="table table-hover align-middle">
+
+                <thead class="table-dark">
+                    <tr>
+                        <th>Rank</th>
+                        <th>Donor</th>
+                        <th>Email</th>
+                        <th>Total Donations</th>
+                        <th>Total Quantity</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+
+                {% for item in records %}
+                    <tr>
+                        <td>{{ loop.index }}</td>
+                        <td>{{ item[0].full_name }}</td>
+                        <td>{{ item[0].email }}</td>
+                        <td>{{ item[1] }}</td>
+                        <td>{{ item[2] }}</td>
+                    </tr>
+                {% else %}
+                    <tr>
+                        <td colspan="5" class="text-center text-muted">
+                            No donor records found.
+                        </td>
+                    </tr>
+                {% endfor %}
+
+                </tbody>
+            </table>
+
+        </div>
+    </div>
+
+    {% endif %}
+
+
+    <!-- REPORTS -->
+    {% if record_type == 'reports' %}
+
+    <div class="card shadow-sm border-0">
+        <div class="card-body table-responsive">
+
+            <table class="table table-hover align-middle">
+
+                <thead class="table-dark">
+                    <tr>
+                        <th>ID</th>
+                        <th>Subject</th>
+                        <th>Type</th>
+                        <th>Message</th>
+                        <th>Reporter</th>
+                        <th>Status</th>
+                        <th>Created</th>
+                        <th>Action</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+
+                {% for report in records %}
+                    <tr>
+                        <td>{{ report.id }}</td>
+                        <td>{{ report.subject or 'N/A' }}</td>
+                        <td>{{ report.report_type }}</td>
+                        <td style="min-width:220px;">
+                            {{ report.message }}
+                        </td>
+                        <td>
+                            {{ report.reporter.full_name if report.reporter else 'N/A' }}
+                        </td>
+                        <td>
+                            <span class="badge
+                                {% if report.status == 'pending' %}bg-warning text-dark
+                                {% elif report.status == 'resolved' %}bg-success
+                                {% else %}bg-secondary{% endif %}">
+                                {{ report.status.title() }}
+                            </span>
+                        </td>
+                        <td>
+                            {{ report.created_at.strftime('%d-%m-%Y') if report.created_at else 'N/A' }}
+                        </td>
+                        <td style="min-width:200px;">
+
+                            {% if report.status == 'pending' %}
+
+                            <form method="POST"
+                                  action="{{ url_for('admin_resolve_report', report_id=report.id) }}">
+
+                                <textarea name="admin_response"
+                                          class="form-control form-control-sm mb-2"
+                                          placeholder="Admin response (optional)"
+                                          rows="2"></textarea>
+
+                                <button type="submit"
+                                        name="action"
+                                        value="resolve"
+                                        class="btn btn-sm btn-success mb-1">
+                                    Resolve
+                                </button>
+
+                                <button type="submit"
+                                        name="action"
+                                        value="dismiss"
+                                        class="btn btn-sm btn-secondary mb-1">
+                                    Dismiss
+                                </button>
+
+                            </form>
+
+                            {% else %}
+                                <span class="text-muted">Processed</span>
+                            {% endif %}
+
+                        </td>
+                    </tr>
+
+                {% else %}
+                    <tr>
+                        <td colspan="8" class="text-center text-muted">
+                            No reports found.
+                        </td>
+                    </tr>
+                {% endfor %}
+
+                </tbody>
+            </table>
+
+        </div>
+    </div>
+
+    {% endif %}
+
+</div>
+
+{% endblock %}

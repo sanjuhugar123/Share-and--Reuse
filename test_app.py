@@ -94,7 +94,8 @@ def test_workflow():
         'password': 'admin123'
     }, follow_redirects=True)
     assert res.status_code == 200
-    assert b"System Administration" in res.data
+    # Keep this assertion aligned with the current admin dashboard heading.
+    assert b"Admin Dashboard" in res.data
     print("    -> Admin logged in to Admin Console.")
 
     with app.app_context():

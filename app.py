@@ -1,3 +1,7 @@
+import csv
+import io
+from sqlalchemy import func
+from flask import Response
 import os
 import random
 from datetime import datetime, timedelta
@@ -44,22 +48,24 @@ def create_app(config_class=Config):
                 return redirect(url_for('login', next=request.url))
             return f(*args, **kwargs)
         return decorated_function
-
     def role_required(allowed_roles):
         def decorator(f):
             @wraps(f)
             def decorated_function(*args, **kwargs):
                 if 'user_id' not in session:
-                    flash('Please log in first.', 'warning')
+                    flash('Please login first.', 'warning')
                     return redirect(url_for('login'))
+
                 user = User.query.get(session['user_id'])
+
                 if not user or user.role not in allowed_roles:
-                    flash('Access denied. You do not have permission for this section.', 'danger')
+                    flash('Access denied.', 'danger')
                     return redirect(url_for('index'))
+
                 return f(*args, **kwargs)
+
             return decorated_function
         return decorator
-
     @app.context_processor
     def inject_user():
         current_user = None
@@ -692,136 +698,809 @@ def create_app(config_class=Config):
 
         return redirect(url_for('accepted_pickups'))
 
-    # ==========================================
+        # ==========================================
     # DETAILS, HISTORY & CERTIFICATE
     # ==========================================
 
     @app.route('/donation/<int:donation_id>')
     def donation_detail(donation_id):
         donation = Donation.query.get_or_404(donation_id)
-        matches = find_matching_organizations(donation) if donation.status == 'available' else []
-        return render_template('donation_detail.html', donation=donation, matches=matches)
+        matches = find_matching_organizations(
+            donation
+        ) if donation.status == 'available' else []
+
+        return render_template(
+            'donation_detail.html',
+            donation=donation,
+            matches=matches
+        )
 
     @app.route('/history')
     @login_required
     def donation_history():
         user = User.query.get(session['user_id'])
+
         if user.role == 'donor':
-            donations = Donation.query.filter_by(donor_id=user.id).order_by(Donation.created_at.desc()).all()
+            donations = Donation.query.filter_by(
+                donor_id=user.id
+            ).order_by(Donation.created_at.desc()).all()
+
         elif user.role == 'organization':
-            org = Organization.query.filter_by(user_id=user.id).first()
+            org = Organization.query.filter_by(
+                user_id=user.id
+            ).first()
+
             if org:
                 donations = [a.donation for a in org.assignments]
             else:
                 donations = []
-        else: # admin
-            donations = Donation.query.order_by(Donation.created_at.desc()).all()
 
-        return render_template('donation_history.html', donations=donations)
+        else:
+            donations = Donation.query.order_by(
+                Donation.created_at.desc()
+            ).all()
+
+        return render_template(
+            'donation_history.html',
+            donations=donations
+        )
 
     @app.route('/certificate/<int:donation_id>')
     @login_required
     def certificate(donation_id):
         donation = Donation.query.get_or_404(donation_id)
+
         if donation.status != 'completed':
-            flash('Certificate is only available for completed donations.', 'info')
-            return redirect(url_for('donation_detail', donation_id=donation.id))
-        return render_template('certificate.html', donation=donation)
+            flash(
+                'Certificate is only available for completed donations.',
+                'info'
+            )
+            return redirect(
+                url_for('donation_detail', donation_id=donation.id)
+            )
+
+        return render_template(
+            'certificate.html',
+            donation=donation
+        )
+
+    # ==========================================
+    # ADMIN AUTHORIZATION
+    # ==========================================
+
+    def admin_required(f):
+        @wraps(f)
+        def decorated_function(*args, **kwargs):
+
+            if 'user_id' not in session:
+                flash('Please log in first.', 'warning')
+                return redirect(url_for('login'))
+
+            user = User.query.get(session['user_id'])
+
+            if not user or user.role != 'admin':
+                flash(
+                    'Access denied. Admin privileges required.',
+                    'danger'
+                )
+                return redirect(url_for('index'))
+
+            return f(*args, **kwargs)
+
+        return decorated_function
 
     # ==========================================
     # ADMIN ROUTES
     # ==========================================
 
+    from sqlalchemy import func
+    import csv
+    import io
+    from flask import Response
+
     @app.route('/admin/dashboard')
-    @login_required
-    @role_required(['admin'])
+    @admin_required
     def admin_dashboard():
-        # Summary counts
+
+        # ---------------- USER STATISTICS ----------------
+
         total_users = User.query.count()
-        total_donors = User.query.filter_by(role='donor').count()
-        total_orgs = Organization.query.count()
-        pending_orgs = Organization.query.filter_by(is_verified=False).all()
-        
+
+        total_donors = User.query.filter_by(
+            role='donor'
+        ).count()
+
+        total_organizations = Organization.query.count()
+
+        verified_organizations = Organization.query.filter_by(
+            is_verified=True
+        ).count()
+
+        pending_organizations = Organization.query.filter_by(
+            is_verified=False
+        ).count()
+
+        pending_orgs = Organization.query.filter_by(
+            is_verified=False
+        ).order_by(
+            Organization.created_at.desc()
+        ).all()
+
+        users_list = User.query.order_by(
+            User.created_at.desc()
+        ).limit(10).all()
+
+        # ---------------- DONATION STATISTICS ----------------
+
         total_donations = Donation.query.count()
-        completed_donations = Donation.query.filter_by(status='completed').count()
-        food_donations = Donation.query.filter_by(category='food').count()
-        clothes_donations = Donation.query.filter_by(category='clothes').count()
 
-        total_food_kg = db.session.query(db.func.sum(Donation.quantity)).filter(
-            Donation.category == 'food', Donation.status == 'completed'
-        ).scalar() or 0.0
+        available_donations = Donation.query.filter_by(
+            status='available'
+        ).count()
 
-        total_clothes_pcs = db.session.query(db.func.sum(Donation.quantity)).filter(
-            Donation.category == 'clothes', Donation.status == 'completed'
-        ).scalar() or 0.0
+        requested_donations = Donation.query.filter_by(
+            status='requested'
+        ).count()
 
-        recent_reports = ReportFeedback.query.order_by(ReportFeedback.created_at.desc()).limit(10).all()
-        recent_donations = Donation.query.order_by(Donation.created_at.desc()).limit(10).all()
-        users_list = User.query.order_by(User.created_at.desc()).limit(15).all()
+        accepted_donations = Donation.query.filter_by(
+            status='accepted'
+        ).count()
+
+        in_transit_donations = Donation.query.filter_by(
+            status='in_transit'
+        ).count()
+
+        completed_donations = Donation.query.filter_by(
+            status='completed'
+        ).count()
+
+        cancelled_donations = Donation.query.filter_by(
+            status='cancelled'
+        ).count()
+
+        expired_donations = Donation.query.filter_by(
+            status='expired'
+        ).count()
+
+        food_donations = Donation.query.filter_by(
+            category='food'
+        ).count()
+
+        clothes_donations = Donation.query.filter_by(
+            category='clothes'
+        ).count()
+
+        # ---------------- COMMUNITY IMPACT ----------------
+
+        completed_food = Donation.query.filter_by(
+            category='food',
+            status='completed'
+        ).all()
+
+        completed_clothes = Donation.query.filter_by(
+            category='clothes',
+            status='completed'
+        ).all()
+
+        total_food_kg = sum(
+            float(d.quantity or 0)
+            for d in completed_food
+        )
+
+        total_clothes_pcs = sum(
+            float(d.quantity or 0)
+            for d in completed_clothes
+        )
+
+        # ---------------- REPORTS ----------------
+
+        recent_reports = ReportFeedback.query.order_by(
+            ReportFeedback.created_at.desc()
+        ).limit(5).all()
+
+        pending_reports_count = ReportFeedback.query.filter_by(
+            status='pending'
+        ).count()
+
+        resolved_reports_count = ReportFeedback.query.filter_by(
+            status='resolved'
+        ).count()
+
+        dismissed_reports_count = ReportFeedback.query.filter_by(
+            status='dismissed'
+        ).count()
+
+        # ---------------- DONOR OF THE MONTH ----------------
+
+        current_month = datetime.utcnow().month
+        current_year = datetime.utcnow().year
+
+        monthly_donations = (
+            db.session.query(
+                User,
+                func.count(Donation.id).label('donation_count')
+            )
+            .join(Donation, Donation.donor_id == User.id)
+            .filter(
+                Donation.status == 'completed',
+                Donation.completed_at.isnot(None),
+                func.extract(
+                    'month', Donation.completed_at
+                ) == current_month,
+                func.extract(
+                    'year', Donation.completed_at
+                ) == current_year
+            )
+            .group_by(User.id)
+            .order_by(func.count(Donation.id).desc())
+            .all()
+        )
+
+        donor_of_month = (
+            monthly_donations[0]
+            if monthly_donations
+            else None
+        )
+
+        # ---------------- TOP DONORS ----------------
+
+        top_donors = (
+            db.session.query(
+                User,
+                func.count(Donation.id).label('donation_count')
+            )
+            .join(Donation, Donation.donor_id == User.id)
+            .filter(Donation.status == 'completed')
+            .group_by(User.id)
+            .order_by(func.count(Donation.id).desc())
+            .limit(5)
+            .all()
+        )
+
+        # ---------------- MONTHLY ANALYTICS ----------------
+
+        monthly_stats = []
+
+        for month in range(1, 13):
+
+            month_count = Donation.query.filter(
+                func.extract(
+                    'month', Donation.created_at
+                ) == month,
+                func.extract(
+                    'year', Donation.created_at
+                ) == current_year
+            ).count()
+
+            monthly_stats.append(month_count)
+
+        # ---------------- DASHBOARD ----------------
 
         return render_template(
             'admin_dashboard.html',
+
             total_users=total_users,
             total_donors=total_donors,
-            total_orgs=total_orgs,
+
+            total_organizations=total_organizations,
+            verified_organizations=verified_organizations,
+            pending_organizations=pending_organizations,
+
+            total_orgs=total_organizations,
             pending_orgs=pending_orgs,
+
             total_donations=total_donations,
+
+            available_donations=available_donations,
+            requested_donations=requested_donations,
+            accepted_donations=accepted_donations,
+            in_transit_donations=in_transit_donations,
             completed_donations=completed_donations,
+            cancelled_donations=cancelled_donations,
+            expired_donations=expired_donations,
+
             food_donations=food_donations,
             clothes_donations=clothes_donations,
-            total_food_kg=round(total_food_kg, 1),
-            total_clothes_pcs=int(total_clothes_pcs),
+
+            total_food_kg=total_food_kg,
+            total_clothes_pcs=total_clothes_pcs,
+
             recent_reports=recent_reports,
-            recent_donations=recent_donations,
-            users_list=users_list
+            users_list=users_list,
+
+            pending_reports_count=pending_reports_count,
+            resolved_reports_count=resolved_reports_count,
+            dismissed_reports_count=dismissed_reports_count,
+
+            donor_of_month=donor_of_month,
+            top_donors=top_donors,
+            monthly_stats=monthly_stats
         )
 
+    # ==========================================
+    # ADMIN RECORDS - DASHBOARD CARDS
+    # ==========================================
+
+    @app.route('/admin/records/<record_type>')
+    @admin_required
+    def admin_records(record_type):
+
+        # Your existing admin_records code here
+        records = []
+
+        allowed_types = [
+            'users',
+            'donors',
+            'organizations',
+            'verified_orgs',
+            'pending_orgs',
+            'donations',
+            'available',
+            'requested',
+            'accepted',
+            'in_transit',
+            'completed',
+            'cancelled',
+            'expired',
+            'food',
+            'clothes',
+            'reports'
+        ]
+
+        if record_type not in allowed_types:
+            flash('Invalid record type.', 'danger')
+            return redirect(url_for('admin_dashboard'))
+
+        if record_type == 'users':
+            records = User.query.order_by(
+                User.created_at.desc()
+            ).all()
+
+        elif record_type == 'donors':
+            records = User.query.filter_by(
+                role='donor'
+            ).order_by(User.created_at.desc()).all()
+
+        elif record_type == 'organizations':
+            records = Organization.query.order_by(
+                Organization.created_at.desc()
+            ).all()
+
+        elif record_type == 'verified_orgs':
+            records = Organization.query.filter_by(
+                is_verified=True
+            ).all()
+
+        elif record_type == 'pending_orgs':
+            records = Organization.query.filter_by(
+                is_verified=False
+            ).all()
+
+        elif record_type == 'donations':
+            records = Donation.query.order_by(
+                Donation.created_at.desc()
+            ).all()
+
+        elif record_type in [
+            'available',
+            'requested',
+            'accepted',
+            'in_transit',
+            'completed',
+            'cancelled',
+            'expired'
+        ]:
+            records = Donation.query.filter_by(
+                status=record_type
+            ).order_by(Donation.created_at.desc()).all()
+
+        elif record_type == 'food':
+            records = Donation.query.filter_by(
+                category='food'
+            ).order_by(Donation.created_at.desc()).all()
+
+        elif record_type == 'clothes':
+            records = Donation.query.filter_by(
+                category='clothes'
+            ).order_by(Donation.created_at.desc()).all()
+
+        elif record_type == 'reports':
+            records = ReportFeedback.query.order_by(
+                ReportFeedback.created_at.desc()
+            ).all()
+
+        return render_template(
+            'admin_records.html',
+            records=records,
+            record_type=record_type
+        )
+
+    # ==========================================
+    # ADMIN USER MANAGEMENT
+    # ==========================================
+
+    @app.route('/admin/users')
+    @admin_required
+    def admin_users():
+
+        search = request.args.get(
+            'search', ''
+        ).strip()
+
+        role_filter = request.args.get(
+            'role', ''
+        ).strip()
+
+        status_filter = request.args.get(
+            'status', ''
+        ).strip()
+
+        query = User.query
+
+        if search:
+            query = query.filter(
+                db.or_(
+                    User.full_name.ilike(f'%{search}%'),
+                    User.email.ilike(f'%{search}%'),
+                    User.phone.ilike(f'%{search}%')
+                )
+            )
+
+        if role_filter:
+            query = query.filter_by(role=role_filter)
+
+        if status_filter == 'active':
+            query = query.filter_by(is_active=True)
+
+        elif status_filter == 'inactive':
+            query = query.filter_by(is_active=False)
+
+        users = query.order_by(
+            User.created_at.desc()
+        ).all()
+
+        return render_template(
+            'admin_records.html',
+            records=users,
+            record_type='users',
+            search=search,
+            role_filter=role_filter,
+            status_filter=status_filter
+        )
+
+    # ==========================================
+    # ADMIN ORGANIZATION MANAGEMENT
+    # ==========================================
+
+    @app.route('/admin/organizations')
+    @admin_required
+    def admin_organizations():
+
+        search = request.args.get(
+            'search', ''
+        ).strip()
+
+        verification_filter = request.args.get(
+            'verification', ''
+        ).strip()
+
+        query = Organization.query
+
+        if search:
+            query = query.filter(
+                Organization.org_name.ilike(
+                    f'%{search}%'
+                )
+            )
+
+        if verification_filter == 'verified':
+            query = query.filter_by(is_verified=True)
+
+        elif verification_filter == 'pending':
+            query = query.filter_by(is_verified=False)
+
+        organizations = query.order_by(
+            Organization.created_at.desc()
+        ).all()
+
+        return render_template(
+            'admin_records.html',
+            records=organizations,
+            record_type='organizations',
+            search=search,
+            verification_filter=verification_filter
+        )
+
+    # ==========================================
+    # ADMIN DONATION MANAGEMENT
+    # ==========================================
+
+    @app.route('/admin/donations')
+    @admin_required
+    def admin_donations():
+
+        search = request.args.get(
+            'search', ''
+        ).strip()
+
+        status_filter = request.args.get(
+            'status', ''
+        ).strip()
+
+        category_filter = request.args.get(
+            'category', ''
+        ).strip()
+
+        query = Donation.query
+
+        if search:
+            query = query.filter(
+                Donation.title.ilike(
+                    f'%{search}%'
+                )
+            )
+
+        if status_filter:
+            query = query.filter_by(
+                status=status_filter
+            )
+
+        if category_filter:
+            query = query.filter_by(
+                category=category_filter
+            )
+
+        donations = query.order_by(
+            Donation.created_at.desc()
+        ).all()
+
+        return render_template(
+            'admin_records.html',
+            records=donations,
+            record_type='donations',
+            search=search,
+            status_filter=status_filter,
+            category_filter=category_filter
+        )
+
+    # ==========================================
+    # ADMIN DONOR ANALYTICS
+    # ==========================================
+
+    @app.route('/admin/donor-analytics')
+    @admin_required
+    def admin_donor_analytics():
+
+        donors = (
+            db.session.query(
+                User,
+                func.count(Donation.id).label('donation_count'),
+                func.coalesce(
+                    func.sum(Donation.quantity), 0
+                ).label('total_quantity')
+            )
+            .outerjoin(
+                Donation,
+                Donation.donor_id == User.id
+            )
+            .filter(User.role == 'donor')
+            .group_by(User.id)
+            .order_by(
+                func.count(Donation.id).desc()
+            )
+            .all()
+        )
+
+        return render_template(
+            'admin_records.html',
+            records=donors,
+            record_type='donor_analytics'
+        )
+
+    # ==========================================
+    # ADMIN CSV EXPORT
+    # ==========================================
+
+    @app.route('/admin/export-donations')
+    @admin_required
+    def admin_export_donations():
+
+        donations = Donation.query.order_by(
+            Donation.created_at.desc()
+        ).all()
+
+        output = io.StringIO()
+        writer = csv.writer(output)
+
+        writer.writerow([
+            'Donation ID',
+            'Title',
+            'Category',
+            'Quantity',
+            'Unit',
+            'Status',
+            'Donor',
+            'City',
+            'Created At',
+            'Completed At'
+        ])
+
+        for donation in donations:
+
+            donor = User.query.get(
+                donation.donor_id
+            )
+
+            writer.writerow([
+                donation.id,
+                donation.title,
+                donation.category,
+                donation.quantity,
+                donation.quantity_unit,
+                donation.status,
+                donor.full_name if donor else 'Unknown',
+                donation.city,
+                donation.created_at,
+                donation.completed_at
+            ])
+
+        output.seek(0)
+
+        return Response(
+            output.getvalue(),
+            mimetype='text/csv',
+            headers={
+                'Content-Disposition':
+                'attachment; filename=share_and_reuse_donations.csv'
+            }
+        )
+
+    # ==========================================
+    # VERIFY ORGANIZATION
+    # ==========================================
+
     @app.route('/admin/verify-org/<int:org_id>', methods=['POST'])
-    @login_required
-    @role_required(['admin'])
-    def verify_organization(org_id):
+    @admin_required
+    def admin_verify_org(org_id):
+
         org = Organization.query.get_or_404(org_id)
-        action = request.form.get('action', 'approve')
+
+        action = request.form.get(
+            'action', 'approve'
+        )
 
         if action == 'approve':
             org.is_verified = True
             org.verified_at = datetime.utcnow()
-            flash(f'Organization "{org.org_name}" has been verified and approved!', 'success')
+
+            flash(
+                f'{org.org_name} has been approved successfully.',
+                'success'
+            )
+
         elif action == 'reject':
             org.is_verified = False
-            flash(f'Organization "{org.org_name}" verification request rejected.', 'warning')
+            org.verified_at = None
+
+            flash(
+                f'{org.org_name} verification has been rejected.',
+                'warning'
+            )
+
+        else:
+            flash('Invalid verification action.', 'danger')
 
         db.session.commit()
+
         return redirect(url_for('admin_dashboard'))
 
+    # ==========================================
+    # ACTIVATE / DEACTIVATE USER
+    # ==========================================
+
     @app.route('/admin/toggle-user/<int:user_id>', methods=['POST'])
-    @login_required
-    @role_required(['admin'])
-    def toggle_user(user_id):
+    @admin_required
+    def admin_toggle_user(user_id):
+
         user = User.query.get_or_404(user_id)
+
         if user.role == 'admin':
-            flash('Cannot modify admin status.', 'danger')
+            flash(
+                'Admin accounts cannot be suspended.',
+                'danger'
+            )
             return redirect(url_for('admin_dashboard'))
 
         user.is_active = not user.is_active
+
+        if user.is_active:
+            flash(
+                f'{user.full_name} has been activated.',
+                'success'
+            )
+        else:
+            flash(
+                f'{user.full_name} has been suspended.',
+                'warning'
+            )
+
         db.session.commit()
-        status_str = "activated" if user.is_active else "deactivated"
-        flash(f'User {user.full_name} has been {status_str}.', 'info')
+
         return redirect(url_for('admin_dashboard'))
+
+    # ==========================================
+    # RESOLVE / DISMISS REPORT
+    # ==========================================
 
     @app.route('/admin/resolve-report/<int:report_id>', methods=['POST'])
-    @login_required
-    @role_required(['admin'])
-    def resolve_report(report_id):
-        report = ReportFeedback.query.get_or_404(report_id)
-        response_text = request.form.get('admin_response', 'Addressed by admin.').strip()
+    @admin_required
+    def admin_resolve_report(report_id):
 
-        report.status = 'resolved'
-        report.admin_response = response_text
+        report = ReportFeedback.query.get_or_404(
+            report_id
+        )
+
+        action = request.form.get('action')
+        admin_response = request.form.get(
+            'admin_response', ''
+        ).strip()
+
+        if action == 'resolve':
+            report.status = 'resolved'
+            report.admin_response = admin_response
+
+            flash(
+                'Report resolved successfully.',
+                'success'
+            )
+
+        elif action == 'dismiss':
+            report.status = 'dismissed'
+            report.admin_response = admin_response
+
+            flash(
+                'Report dismissed successfully.',
+                'warning'
+            )
+
+        else:
+            flash('Invalid report action.', 'danger')
+            return redirect(url_for('admin_dashboard'))
+
         db.session.commit()
-        flash('Report resolved and response recorded.', 'success')
+
         return redirect(url_for('admin_dashboard'))
 
+    
+    # ==========================================
+    # ADMIN REPORT MANAGEMENT
+    # ==========================================
+
+    @app.route('/admin/reports', methods=['GET'])
+    @admin_required
+    def admin_reports():
+        status_filter = request.args.get('status', '').strip()
+        report_type_filter = request.args.get('report_type', '').strip()
+
+        query = ReportFeedback.query
+
+        if status_filter:
+            query = query.filter_by(status=status_filter)
+
+        if report_type_filter:
+            query = query.filter_by(report_type=report_type_filter)
+
+        reports = query.order_by(
+            ReportFeedback.created_at.desc()
+        ).all()
+
+        return render_template(
+            'admin_records.html',
+            records=reports,
+            record_type='reports',
+            status_filter=status_filter,
+            report_type_filter=report_type_filter
+        )
     # ==========================================
     # REPORTING & COMPLAINTS
     # ==========================================
@@ -829,45 +1508,88 @@ def create_app(config_class=Config):
     @app.route('/report/new', methods=['GET', 'POST'])
     @login_required
     def report_issue():
+
         if request.method == 'POST':
-            report_type = request.form.get('report_type', 'complaint')
-            subject = request.form.get('subject', '').strip()
-            message = request.form.get('message', '').strip()
-            donation_id = request.form.get('donation_id')
+
+            report_type = request.form.get(
+                'report_type', 'complaint'
+            )
+
+            subject = request.form.get(
+                'subject', ''
+            ).strip()
+
+            message = request.form.get(
+                'message', ''
+            ).strip()
+
+            donation_id = request.form.get(
+                'donation_id'
+            )
 
             report = ReportFeedback(
                 reporter_id=session['user_id'],
-                donation_id=int(donation_id) if donation_id else None,
+                donation_id=(
+                    int(donation_id)
+                    if donation_id
+                    else None
+                ),
                 report_type=report_type,
                 subject=subject,
                 message=message,
                 status='pending'
             )
+
             db.session.add(report)
             db.session.commit()
-            flash('Your report/feedback has been submitted to the admin team.', 'success')
+
+            flash(
+                'Your report/feedback has been submitted to the admin team.',
+                'success'
+            )
+
             return redirect(url_for('index'))
 
-        donation_id = request.args.get('donation_id')
-        return render_template('report_issue.html', donation_id=donation_id)
+        donation_id = request.args.get(
+            'donation_id'
+        )
+
+        return render_template(
+            'report_issue.html',
+            donation_id=donation_id
+        )
 
     # ==========================================
-    # JSON APIs (For Leaflet Map & Realtime feeds)
+    # JSON API - ORGANIZATION LOCATIONS
     # ==========================================
 
     @app.route('/api/organizations/locations')
     def api_org_locations():
+
         orgs = Organization.query.join(User).filter(
             Organization.is_verified == True,
             User.is_active == True
         ).all()
-        return jsonify([org.to_dict() for org in orgs])
+
+        return jsonify(
+            [org.to_dict() for org in orgs]
+        )
+
+    # ==========================================
+    # JSON API - DONATION LOCATIONS
+    # ==========================================
 
     @app.route('/api/donations/locations')
     def api_donation_locations():
-        donations = Donation.query.filter_by(status='available').all()
+
+        donations = Donation.query.filter_by(
+            status='available'
+        ).all()
+
         data = []
+
         for d in donations:
+
             data.append({
                 'id': d.id,
                 'title': d.title,
@@ -878,20 +1600,30 @@ def create_app(config_class=Config):
                 'address': d.pickup_address,
                 'city': d.city,
                 'image_url': d.image_url,
-                'is_urgent': d.food_detail.is_urgent if d.food_detail 
-            else False
+                'is_urgent': (
+                    d.food_detail.is_urgent
+                    if d.food_detail
+                    else False
+                )
             })
+
         return jsonify(data)
+
+    # ==========================================
+    # RETURN FLASK APP
+    # ==========================================
 
     return app
 
 
+# ==========================================
+# VERCEL ENTRY POINT
+# ==========================================
 
-# Vercel entry point
 app = create_app()
 
 if __name__ == "__main__":
-    app.run(
+    app.run(  
         debug=True,
         use_reloader=False,
         host='0.0.0.0',
