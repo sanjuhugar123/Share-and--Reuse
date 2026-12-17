@@ -1,6 +1,6 @@
-import csv
+﻿import csv
 import io
-from sqlalchemy import func
+from sqlalchemy import and_, func
 from flask import Response
 import os
 import random
@@ -13,18 +13,35 @@ from flask import (
 from werkzeug.utils import secure_filename
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 import json
+import re
 import urllib.request
 import urllib.error
 
 from config import Config
 from models import (
     db, User, Organization, Donation, FoodDetail,
-    ClothesDetail, DonationAssignment, ReportFeedback
+    ClothesDetail, DonationAssignment, DonationRequest, ReportFeedback
 )
 from matching import (
     haversine_distance, estimate_transit_time_minutes,
     find_matching_organizations
 )
+
+
+def infer_quantity_unit(title, category='food'):
+    """Choose a sensible display unit from a donation title."""
+    title = (title or '').lower()
+    rules = [
+        ('servings', r'\b(servings?|meals?|lunch|dinner|breakfast|plates?)\b'),
+        ('litre', r'\b(milk|water|juice|oil|ghee|curd|yogurt|yoghurt|buttermilk|litres?|liters?|ml)\b'),
+        ('pieces', r'\b(eggs?|breads?|loaves?|rotis?|chapatis?|naan|naans|parathas?|tortillas?|dosas?|idlis?|samosas?|vadas?|pizzas?|sandwiches?|bananas?|apples?|oranges?|pieces?|items?|garments?|clothes?|shirts?|sarees?|blankets?|shoes?)\b'),
+        ('boxes', r'\b(box(?:es)?|bags?|packets?|packs?|cartons?|crates?)\b'),
+        ('kg', r'\b(rice|wheat|flour|atta|dal|lentils?|sugar|salt|potatoes?|onions?|tomatoes?|vegetables?|fruits?|grains?|kg|kilograms?)\b'),
+    ]
+    for unit, pattern in rules:
+        if re.search(pattern, title):
+            return unit
+    return 'pieces' if category == 'clothes' else 'kg'
 
 def create_app(config_class=Config):
     app = Flask(__name__)
@@ -213,7 +230,7 @@ def create_app(config_class=Config):
                     return redirect(url_for('admin_dashboard'))
 
         if request.method == 'POST':
-            email = request.form.get('email', '').strip()
+            email = request.form.get('email', '').strip().lower()
             password = request.form.get('password', '')
 
             user = User.query.filter_by(email=email).first()
@@ -336,7 +353,7 @@ def create_app(config_class=Config):
 
         total_food_kg = sum(d.quantity for d in donations if d.category == 'food' and d.status == 'completed')
         total_clothes_pcs = sum(d.quantity for d in donations if d.category == 'clothes' and d.status == 'completed')
-        active_count = sum(1 for d in donations if d.status in ['available', 'accepted', 'in_transit'])
+        active_count = sum(1 for d in donations if d.status in ['available', 'requested', 'accepted', 'in_transit'])
         completed_count = sum(1 for d in donations if d.status == 'completed')
 
         return render_template(
@@ -359,7 +376,7 @@ def create_app(config_class=Config):
             title = request.form.get('title', '').strip()
             description = request.form.get('description', '').strip()
             quantity = float(request.form.get('quantity', 1.0))
-            quantity_unit = request.form.get('quantity_unit', 'kg')
+            quantity_unit = infer_quantity_unit(title, category)
             pickup_address = request.form.get('pickup_address', user.address).strip()
             city = request.form.get('city', user.city).strip()
             
@@ -475,7 +492,14 @@ def create_app(config_class=Config):
     def nearby_orgs(donation_id):
         donation = Donation.query.get_or_404(donation_id)
         matches = find_matching_organizations(donation)
-        return render_template('nearby_orgs.html', donation=donation, matches=matches)
+        requests_by_org = {
+            item.organization_id: item
+            for item in DonationRequest.query.filter_by(donation_id=donation.id).all()
+        }
+        return render_template(
+            'nearby_orgs.html', donation=donation, matches=matches,
+            requests_by_org=requests_by_org
+        )
 
     @app.route('/donor/donation/<int:donation_id>/request-org/<int:org_id>', methods=['POST'])
     @login_required
@@ -484,28 +508,142 @@ def create_app(config_class=Config):
         donation = Donation.query.get_or_404(donation_id)
         org = Organization.query.get_or_404(org_id)
 
-        if donation.status != 'available':
-            flash('This donation is already accepted or in transit.', 'warning')
+        if donation.donor_id != session['user_id']:
+            flash('You can only send requests for your own donations.', 'danger')
+            return redirect(url_for('donor_dashboard'))
+        if donation.status not in ['available', 'requested']:
+            flash('This donation has already been accepted and is unavailable.', 'warning')
             return redirect(url_for('donation_detail', donation_id=donation.id))
+        if not org.is_verified:
+            flash('Pickup requests can only be sent to verified organizations.', 'warning')
+            return redirect(url_for('nearby_orgs', donation_id=donation.id))
 
-        # Create or update assignment
-        assignment = DonationAssignment.query.filter_by(donation_id=donation.id).first()
-        if not assignment:
-            assignment = DonationAssignment(
-                donation_id=donation.id,
-                organization_id=org.id,
-                status='assigned',
-                notes=f"Direct request initiated by donor to {org.org_name}."
-            )
-            db.session.add(assignment)
-        else:
-            assignment.organization_id = org.id
-            assignment.status = 'assigned'
+        pickup_request = DonationRequest.query.filter_by(
+            donation_id=donation.id, organization_id=org.id
+        ).first()
+        if pickup_request:
+            flash(f'A request to {org.org_name} has already been sent.', 'info')
+            return redirect(url_for('nearby_orgs', donation_id=donation.id))
 
+        db.session.add(DonationRequest(donation_id=donation.id, organization_id=org.id))
         donation.status = 'requested'
         db.session.commit()
-        flash(f'Direct pickup request sent to {org.org_name}! They have been notified.', 'success')
-        return redirect(url_for('donation_detail', donation_id=donation.id))
+        flash(f'Pickup request sent to {org.org_name}. You can send it to other matching organizations too.', 'success')
+        return redirect(url_for('nearby_orgs', donation_id=donation.id))
+
+    @app.route('/donor/donation/<int:donation_id>/request-orgs', methods=['POST'])
+    @login_required
+    @role_required(['donor'])
+    def request_organizations(donation_id):
+        donation = Donation.query.get_or_404(donation_id)
+        if donation.donor_id != session['user_id']:
+            flash('You can only send requests for your own donations.', 'danger')
+            return redirect(url_for('donor_dashboard'))
+        if donation.status not in ['available', 'requested']:
+            flash('This donation has already been accepted and is unavailable.', 'warning')
+            return redirect(url_for('nearby_orgs', donation_id=donation.id))
+
+        try:
+            selected_ids = {int(value) for value in request.form.getlist('organization_ids')}
+        except (TypeError, ValueError):
+            selected_ids = set()
+        if not selected_ids:
+            flash('Select at least one organization before sending requests.', 'warning')
+            return redirect(url_for('nearby_orgs', donation_id=donation.id))
+
+        matching_ids = {
+            match['organization'].id
+            for match in find_matching_organizations(donation)
+        }
+        selected_ids &= matching_ids
+        organizations = Organization.query.filter(
+            Organization.id.in_(selected_ids), Organization.is_verified.is_(True)
+        ).all() if selected_ids else []
+
+        sent_count = 0
+        for org in organizations:
+            existing = DonationRequest.query.filter_by(
+                donation_id=donation.id, organization_id=org.id
+            ).first()
+            if existing:
+                continue
+            db.session.add(DonationRequest(donation_id=donation.id, organization_id=org.id))
+            sent_count += 1
+
+        if sent_count:
+            donation.status = 'requested'
+            db.session.commit()
+            flash(f'Pickup requests sent to {sent_count} organization(s). The first to accept will receive the donation.', 'success')
+        else:
+            db.session.rollback()
+            flash('No new requests were sent. The selected organizations may already have a request or may no longer be eligible.', 'info')
+        return redirect(url_for('nearby_orgs', donation_id=donation.id))
+
+    @app.route('/organization/donation/<int:donation_id>/accept', methods=['POST'])
+    @login_required
+    @role_required(['organization'])
+    def accept_donation(donation_id):
+        user = User.query.get(session['user_id'])
+        org = Organization.query.filter_by(user_id=user.id).first_or_404()
+        donation = Donation.query.get_or_404(donation_id)
+        pickup_request = DonationRequest.query.filter_by(
+            donation_id=donation.id, organization_id=org.id, status='pending'
+        ).first()
+
+        if not org.is_verified:
+            flash('Your organization must be verified before accepting donations.', 'warning')
+            return redirect(url_for('org_dashboard'))
+        if donation.status == 'requested' and not pickup_request:
+            flash('This pickup request was sent to another organization.', 'warning')
+            return redirect(url_for('org_dashboard'))
+        if donation.status not in ['available', 'requested']:
+            flash('Another organization has already accepted this donation.', 'warning')
+            return redirect(url_for('org_dashboard'))
+
+        # The conditional update makes the first successful acceptance the winner.
+        claimed = Donation.query.filter(
+            Donation.id == donation.id,
+            Donation.status.in_(['available', 'requested'])
+        ).update({Donation.status: 'accepted'}, synchronize_session=False)
+        if claimed != 1:
+            db.session.rollback()
+            flash('Another organization accepted this donation first. It is now unavailable.', 'warning')
+            return redirect(url_for('org_dashboard'))
+
+        if not pickup_request:
+            pickup_request = DonationRequest(
+                donation_id=donation.id, organization_id=org.id, status='pending'
+            )
+            db.session.add(pickup_request)
+            db.session.flush()
+        pickup_request.status = 'accepted'
+        DonationRequest.query.filter(
+            DonationRequest.donation_id == donation.id,
+            DonationRequest.organization_id != org.id,
+            DonationRequest.status == 'pending'
+        ).update({DonationRequest.status: 'unavailable'}, synchronize_session=False)
+
+        assignment = DonationAssignment.query.filter_by(donation_id=donation.id).first()
+        if not assignment:
+            assignment = DonationAssignment(donation_id=donation.id, organization_id=org.id)
+            db.session.add(assignment)
+        assignment.organization_id = org.id
+        assignment.status = 'accepted'
+        assignment.volunteer_name = request.form.get('volunteer_name', '').strip()
+        assignment.volunteer_phone = request.form.get('volunteer_phone', '').strip()
+        assignment.notes = request.form.get('notes', '').strip()
+        pickup_time = request.form.get('pickup_time', '').strip()
+        if pickup_time:
+            try:
+                assignment.scheduled_pickup_time = datetime.strptime(pickup_time, '%Y-%m-%dT%H:%M')
+            except ValueError:
+                db.session.rollback()
+                flash('Enter a valid pickup time.', 'danger')
+                return redirect(url_for('org_dashboard'))
+
+        db.session.commit()
+        flash('Donation accepted. It is now unavailable to all other organizations.', 'success')
+        return redirect(url_for('accepted_pickups'))
 
     @app.route('/donor/donation/<int:donation_id>/cancel', methods=['POST'])
     @login_required
@@ -540,7 +678,10 @@ def create_app(config_class=Config):
             (Donation.status == 'available') |
             (
                 (Donation.status == 'requested') &
-                (Donation.assignment.has(organization_id=org.id))
+                Donation.requests.any(and_(
+                    DonationRequest.organization_id == org.id,
+                    DonationRequest.status == 'pending'
+                ))
             )
         )
 

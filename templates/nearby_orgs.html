@@ -66,10 +66,20 @@
             <span class="fw-bold text-dark"><i class="bi bi-sort-numeric-down text-primary me-2"></i> Ranked by Distance & Urgency</span>
             <small class="text-muted">Algorithm: Haversine + Shelf-Life Scoring</small>
           </div>
+          <p class="small text-muted mb-0 mt-2">You can send this request to several matching organizations. The first organization to accept gets the donation; it then becomes unavailable to the others.</p>
         </div>
 
         <div class="app-card-body p-3 overflow-auto flex-grow-1" style="max-height: 520px;">
           {% if matches %}
+            <form method="POST" action="{{ url_for('request_organizations', donation_id=donation.id) }}" id="multi-request-form">
+            {% if donation.status in ['available', 'requested'] %}
+              <div class="position-sticky top-0 bg-white p-2 mb-2 border rounded-3 shadow-sm" style="z-index: 2;">
+                <div class="small text-muted mb-2">Select all organizations you want to contact, then send the requests together.</div>
+                <button type="submit" class="btn btn-sm btn-primary-custom w-100">
+                  <i class="bi bi-send-fill me-1"></i> Send Requests to Selected
+                </button>
+              </div>
+            {% endif %}
             <div class="d-flex flex-column gap-3">
               {% for match in matches %}
                 {% set org = match.organization %}
@@ -112,20 +122,29 @@
                       <span class="badge bg-primary rounded-pill">{{ match.match_score }}%</span>
                     </div>
 
-                    {% if donation.status == 'available' %}
-                      <form method="POST" action="{{ url_for('request_organization', donation_id=donation.id, org_id=org.id) }}">
-                        <button type="submit" class="btn btn-sm btn-primary-custom">
-                          <i class="bi bi-send-fill me-1"></i> Send Pickup Request
-                        </button>
-                      </form>
-                    {% elif donation.assignment and donation.assignment.organization_id == org.id %}
-                      <span class="badge bg-info text-dark">Requested Partner</span>
+                    {% if donation.status in ['available', 'requested'] and org.id not in requests_by_org %}
+                      <label class="form-check d-flex align-items-center gap-2 mb-0">
+                        <input class="form-check-input mt-0" type="checkbox" name="organization_ids" value="{{ org.id }}">
+                        <span class="btn btn-sm btn-outline-success">Select to request</span>
+                      </label>
+                    {% elif org.id in requests_by_org %}
+                      {% set org_request = requests_by_org[org.id] %}
+                      {% if org_request.status == 'pending' %}
+                        <span class="badge bg-info text-dark">Request sent</span>
+                      {% elif org_request.status == 'accepted' %}
+                        <span class="badge bg-success">Accepted by this organization</span>
+                      {% else %}
+                        <span class="badge bg-secondary">Unavailable — another organization accepted</span>
+                      {% endif %}
+                    {% elif donation.status not in ['available', 'requested'] %}
+                      <span class="badge bg-secondary">Unavailable</span>
                     {% endif %}
                   </div>
 
                 </div>
               {% endfor %}
             </div>
+            </form>
           {% else %}
             <div class="text-center py-5 text-muted">
               <i class="bi bi-geo-alt-slash fs-1 d-block mb-2"></i>

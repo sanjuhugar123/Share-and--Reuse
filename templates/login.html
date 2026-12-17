@@ -80,3 +80,13 @@
   </div>
 </div>
 {% endblock %}
+
+{% block extra_scripts %}
+<script>
+function fillCredentials(email, password) {
+  document.getElementById('email').value = email;
+  document.getElementById('password').value = password;
+  document.getElementById('password').focus();
+}
+</script>
+{% endblock %}

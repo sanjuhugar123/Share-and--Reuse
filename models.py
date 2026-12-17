@@ -131,6 +131,7 @@ class Donation(db.Model):
     food_detail = db.relationship('FoodDetail', backref='donation', uselist=False, cascade='all, delete-orphan')
     clothes_detail = db.relationship('ClothesDetail', backref='donation', uselist=False, cascade='all, delete-orphan')
     assignment = db.relationship('DonationAssignment', backref='donation', uselist=False, cascade='all, delete-orphan')
+    requests = db.relationship('DonationRequest', backref='donation', cascade='all, delete-orphan')
 
     def is_food(self):
         return self.category == 'food'
@@ -195,6 +196,19 @@ class DonationAssignment(db.Model):
     volunteer_phone = db.Column(db.String(20), nullable=True)
     notes = db.Column(db.Text, nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class DonationRequest(db.Model):
+    """A donor's request to one potential receiving organization."""
+    __tablename__ = 'donation_requests'
+    __table_args__ = (db.UniqueConstraint('donation_id', 'organization_id', name='uq_donation_request_org'),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    donation_id = db.Column(db.Integer, db.ForeignKey('donations.id', ondelete='CASCADE'), nullable=False)
+    organization_id = db.Column(db.Integer, db.ForeignKey('organizations.id', ondelete='CASCADE'), nullable=False)
+    status = db.Column(db.String(30), nullable=False, default='pending')  # pending, accepted, unavailable
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 

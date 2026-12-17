@@ -62,7 +62,7 @@
             <div class="row g-3 mb-4">
               <div class="col-md-8">
                 <label class="form-label small fw-semibold text-muted">Donation Title *</label>
-                <input type="text" class="form-control" name="title" placeholder="e.g. 50 Servings Lunch Buffet Veg Meals / 2 Bags Clean Winter Wear" required>
+                <input type="text" class="form-control" name="title" id="donation-title" placeholder="e.g. Rice, fresh milk, 50 lunch servings" required>
               </div>
 
               <div class="col-md-2">
@@ -72,8 +72,9 @@
 
               <div class="col-md-2">
                 <label class="form-label small fw-semibold text-muted">Unit *</label>
-                <select class="form-select" name="quantity_unit">
+                <select class="form-select" name="quantity_unit" id="quantity-unit" disabled aria-label="Automatically selected quantity unit">
                   <option value="kg">kg (weight)</option>
+                  <option value="litre">litre (volume)</option>
                   <option value="servings">servings / meals</option>
                   <option value="pieces">pieces / items</option>
                   <option value="boxes">boxes / bags</option>
@@ -86,9 +87,9 @@
               </div>
 
               <div class="col-12">
-                <label class="form-label small fw-semibold text-muted">Upload Photo (Optional)</label>
-                <input type="file" class="form-control" name="image" accept="image/*">
-                <small class="text-muted">A clear photo helps organizations quickly assess volume and quality.</small>
+                <label class="form-label small fw-semibold text-muted" for="donation-image">Upload Photo <span id="image-required-label">(Required for food)</span></label>
+                <input type="file" class="form-control" name="image" id="donation-image" accept="image/*">
+                <small class="text-muted">For food donations, AI checks that the photo matches the donation title.</small>
                 <div id="food-ai-result" class="small mt-2" role="status" aria-live="polite"></div>
               </div>
             </div>
@@ -266,23 +267,61 @@ let pickerMap, pickerMarker;
 let foodClassifierPromise;
 
 document.addEventListener('DOMContentLoaded', function () {
+  const titleInput = document.getElementById('donation-title');
+  const unitSelect = document.getElementById('quantity-unit');
+
+  function suggestQuantityUnit() {
+    const title = titleInput.value.toLocaleLowerCase();
+    const category = document.querySelector('input[name="category"]:checked').value;
+    const rules = [
+      ['servings', /\b(servings?|meals?|lunch|dinner|breakfast|plates?)\b/],
+      ['litre', /\b(milk|water|juice|oil|ghee|curd|yogurt|yoghurt|buttermilk|litres?|liters?|ml)\b/],
+      ['pieces', /\b(eggs?|breads?|loaves?|rotis?|chapatis?|naan|naans|parathas?|tortillas?|dosas?|idlis?|samosas?|vadas?|pizzas?|sandwiches?|bananas?|apples?|oranges?|pieces?|items?|garments?|clothes?|shirts?|sarees?|blankets?|shoes?)\b/],
+      ['boxes', /\b(box(?:es)?|bags?|packets?|packs?|cartons?|crates?)\b/],
+      ['kg', /\b(rice|wheat|flour|atta|dal|lentils?|sugar|salt|potatoes?|onions?|tomatoes?|vegetables?|fruits?|grains?|kg|kilograms?)\b/]
+    ];
+    const match = rules.find(([, pattern]) => pattern.test(title));
+    const unit = match ? match[0] : (category === 'clothes' ? 'pieces' : 'kg');
+    unitSelect.value = unit;
+  }
+
+  titleInput.addEventListener('input', suggestQuantityUnit);
+  document.querySelectorAll('input[name="category"]').forEach((input) => input.addEventListener('change', suggestQuantityUnit));
+  suggestQuantityUnit();
+
   const imageInput = document.querySelector('input[name="image"]');
+  const imageRequiredLabel = document.getElementById('image-required-label');
   const resultBox = document.getElementById('food-ai-result');
   const donationForm = document.getElementById('donation-form');
   let classificationInProgress = false;
   let checkedImage = null;
+  let checkedTitle = null;
   let foodConfirmed = null;
 
   async function classifyFoodImage() {
-    if (!imageInput.files.length || !document.getElementById('category-food').checked || classificationInProgress) {
+    if (!document.getElementById('category-food').checked) {
       resultBox.textContent = '';
       return;
     }
-    checkedImage = imageInput.files[0];
+    const image = imageInput.files[0];
+    const title = titleInput.value.trim();
+    if (!image) {
+      checkedImage = null;
+      checkedTitle = null;
+      foodConfirmed = null;
+      resultBox.textContent = title ? 'Choose a food photo to check it against the title.' : '';
+      return;
+    }
+    if (!title) {
+      resultBox.className = 'small mt-2 fw-semibold text-danger';
+      resultBox.textContent = 'Enter a food title before checking the photo.';
+      return;
+    }
+    if (classificationInProgress) return;
     foodConfirmed = null;
     classificationInProgress = true;
     resultBox.className = 'small mt-2 text-muted';
-    resultBox.textContent = 'Loading the AI model if needed, then checking the image...';
+    resultBox.textContent = 'AI is checking whether the photo matches the title...';
     try {
       if (!foodClassifierPromise) {
         foodClassifierPromise = import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1')
@@ -292,63 +331,114 @@ document.addEventListener('DOMContentLoaded', function () {
           });
       }
       const classifier = await foodClassifierPromise;
-      const imageUrl = URL.createObjectURL(imageInput.files[0]);
+      const imageUrl = URL.createObjectURL(image);
       let predictions;
-      const foodLabel = 'a clear photograph of edible food, such as a prepared meal, fruit, vegetables, bread, or groceries';
+      const itemName = title
+        .replace(/\b\d+(?:\.\d+)?\b/g, ' ')
+        .replace(/\b(kg|kgs|kilograms?|litres?|liters?|ml|servings?|pieces?|items?|boxes|bags|packets?)\b/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const itemLabel = `a clear photograph of ${itemName}, a specific food item`;
+      const otherFoodLabels = [
+        'a clear photograph of rice',
+        'a clear photograph of milk',
+        'a clear photograph of bread or roti',
+        'a clear photograph of chapati or naan',
+        'a clear photograph of dosa or idli',
+        'a clear photograph of dal or lentils',
+        'a clear photograph of vegetables',
+        'a clear photograph of fruit',
+        'a clear photograph of eggs',
+        'a clear photograph of chicken or meat',
+        'a clear photograph of fish',
+        'a clear photograph of juice or water',
+        'a clear photograph of pizza or sandwich',
+        'a clear photograph of cooked curry or biryani'
+      ].filter((label) => !label.toLowerCase().includes(itemName.toLowerCase()));
       try {
         predictions = await classifier(imageUrl, [
-          foodLabel,
+          itemLabel,
+          ...otherFoodLabels,
           'a photograph of clothing, shoes, or fabric',
-          'a printed event poster, flyer, banner, or advertisement with text',
-          'a photograph of a computer, phone, electronic device, or technology event',
-          'a photograph of another non-food object or scene'
+          'a photograph of a poster, sign, or document',
+          'a photograph of an unrelated non-food object'
         ]);
       } finally {
         URL.revokeObjectURL(imageUrl);
       }
+      if (imageInput.files[0] !== image || titleInput.value.trim() !== title) return;
       const best = predictions[0];
       const nextBest = predictions[1];
-      const isFood = best.label === foodLabel && best.score >= 0.5 && best.score - nextBest.score >= 0.15;
-      const uncertain = best.score < 0.5 || (best.label === foodLabel && best.score - nextBest.score < 0.15);
-      foodConfirmed = isFood;
-      resultBox.className = `small mt-2 fw-semibold ${isFood ? 'text-success' : (uncertain ? 'text-warning-emphasis' : 'text-danger')}`;
-      resultBox.textContent = `${isFood ? 'Likely food' : (uncertain ? 'AI could not confirm this is food' : 'May not be food')} - Best match: ${best.label.replace(/^a (clear )?photograph of /, '')} (${Math.round(best.score * 100)}% model score). Please verify manually.`;
+      const isMatch = best.label === itemLabel && best.score >= 0.30 && best.score - nextBest.score >= 0.08;
+      checkedImage = image;
+      checkedTitle = title;
+      foodConfirmed = isMatch;
+      resultBox.className = `small mt-2 fw-semibold ${isMatch ? 'text-success' : 'text-danger'}`;
+      resultBox.textContent = isMatch
+        ? `Food matched: the photo appears to show ${title}.`
+        : 'Food title and photo do not match. Choose an appropriate file.';
     } catch (error) {
-      resultBox.className = 'small mt-2 text-warning-emphasis';
+      if (imageInput.files[0] !== image || titleInput.value.trim() !== title) return;
+      resultBox.className = 'small mt-2 fw-semibold text-danger';
       foodClassifierPromise = null;
-      resultBox.textContent = 'AI model could not load. Check your internet connection and try again, or remove the photo to submit without one for manual review.';
+      resultBox.textContent = 'AI could not check this photo. Choose an appropriate file and try again.';
     } finally {
       classificationInProgress = false;
+      if (document.getElementById('category-food').checked && imageInput.files[0] &&
+          (checkedImage !== imageInput.files[0] || checkedTitle !== titleInput.value.trim())) {
+        classifyFoodImage();
+      }
     }
   }
 
   imageInput.addEventListener('change', () => {
     checkedImage = null;
+    checkedTitle = null;
     foodConfirmed = null;
     classifyFoodImage();
   });
+  imageInput.addEventListener('invalid', () => {
+    resultBox.className = 'small mt-2 fw-semibold text-danger';
+    resultBox.textContent = 'Choose a food photo so AI can check it against the title.';
+  });
+  titleInput.addEventListener('input', () => {
+    checkedImage = null;
+    checkedTitle = null;
+    foodConfirmed = null;
+    if (imageInput.files.length && document.getElementById('category-food').checked) classifyFoodImage();
+  });
+  document.querySelectorAll('input[name="category"]').forEach((categoryInput) => {
+    categoryInput.addEventListener('change', () => {
+      const isFood = document.getElementById('category-food').checked;
+      imageInput.required = isFood;
+      imageRequiredLabel.textContent = isFood ? '(Required for food)' : '(Optional for clothes)';
+      if (isFood) classifyFoodImage();
+      else resultBox.textContent = '';
+    });
+  });
   donationForm.addEventListener('submit', function (event) {
     const image = imageInput.files[0];
-    if (!document.getElementById('category-food').checked || !image) return;
+    if (!document.getElementById('category-food').checked) return;
+    if (!image) {
+      event.preventDefault();
+      resultBox.className = 'small mt-2 fw-semibold text-danger';
+      resultBox.textContent = 'Choose a food photo so AI can check it against the title.';
+      return;
+    }
     if (classificationInProgress) {
       event.preventDefault();
       resultBox.className = 'small mt-2 text-warning-emphasis';
       resultBox.textContent = 'Please wait for the AI image check to finish before posting.';
       return;
     }
-    if (checkedImage !== image || foodConfirmed !== true) {
+    if (checkedImage !== image || checkedTitle !== titleInput.value.trim() || foodConfirmed !== true) {
       event.preventDefault();
-      if (checkedImage !== image) classifyFoodImage();
-      resultBox.className = 'small mt-2 text-warning-emphasis';
-      resultBox.textContent = 'This image was not confirmed as food. Upload a clear food photo, or remove the photo to post for manual review.';
+      if (checkedImage !== image || checkedTitle !== titleInput.value.trim()) classifyFoodImage();
+      resultBox.className = 'small mt-2 fw-semibold text-danger';
+      resultBox.textContent = 'Food title and photo do not match. Choose an appropriate file.';
     }
   });
-  document.querySelectorAll('input[name="category"]').forEach((categoryInput) => {
-    categoryInput.addEventListener('change', () => {
-      if (categoryInput.value === 'food') classifyFoodImage();
-      else resultBox.textContent = '';
-    });
-  });
+  imageInput.required = document.getElementById('category-food').checked;
 
   const initLat = parseFloat(document.getElementById('latitude').value) || 16.1853;
   const initLon = parseFloat(document.getElementById('longitude').value) || 75.6968;
