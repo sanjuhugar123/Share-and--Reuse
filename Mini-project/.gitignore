@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+share_and_reuse.db
+static/uploads/
+venv/
+.env
+share_and_reuse_backup.db

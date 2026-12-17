@@ -312,6 +312,9 @@ footer {
   color: #94a3b8;
   border-top: 1px solid #1e293b;
 }
+footer .text-muted {
+  color: #cbd5e1 !important;
+}
 footer a {
   color: #cbd5e1;
   text-decoration: none;

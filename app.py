@@ -524,6 +524,7 @@ def create_app(config_class=Config):
     # ORGANIZATION ROUTES
     # ==========================================
 
+
     @app.route('/organization/dashboard')
     @login_required
     @role_required(['organization'])
@@ -534,10 +535,13 @@ def create_app(config_class=Config):
         category_filter = request.args.get('category', 'all')
         urgency_filter = request.args.get('urgent', 'all')
 
-        # Find all available or requested-to-this-org donations
+        # Get available donations and requests assigned to this organization
         query = Donation.query.filter(
             (Donation.status == 'available') |
-            ((Donation.status == 'requested') & (Donation.assignment.has(organization_id=org.id)))
+            (
+                (Donation.status == 'requested') &
+                (Donation.assignment.has(organization_id=org.id))
+            )
         )
 
         if category_filter == 'food':
@@ -545,38 +549,75 @@ def create_app(config_class=Config):
         elif category_filter == 'clothes':
             query = query.filter(Donation.category == 'clothes')
 
-        available_donations = query.order_by(Donation.created_at.desc()).all()
+        available_donations = query.order_by(
+            Donation.created_at.desc()
+        ).all()
 
-        # Compute distances & suitability for this org
         donation_cards = []
         now = datetime.utcnow()
 
         for don in available_donations:
-            # Check capability match
+
+            # 1. Remove already accepted or completed pickups
+            assignment = don.assignment
+
+            if assignment and assignment.status in [
+                'accepted',
+                'in_transit',
+                'completed',
+                'cancelled'
+            ]:
+                continue
+
+            # 2. Remove expired food donations
+            if don.category == 'food' and don.food_detail:
+                expiry = don.food_detail.expiry_deadline
+
+                if expiry and expiry <= now:
+                    continue
+
+            # 3. Check organization capabilities
             if don.category == 'food' and not org.accepts_food:
                 continue
+
             if don.category == 'clothes':
                 if don.clothes_detail and don.clothes_detail.condition == 'damaged_recycling':
-                    if not (org.accepts_damaged_clothes or org.org_type == 'recycler'):
+                    if not (
+                        org.accepts_damaged_clothes or
+                        org.org_type == 'recycler'
+                    ):
                         continue
                 elif not org.accepts_clothes:
                     continue
 
-            dist = haversine_distance(user.latitude, user.longitude, don.latitude, don.longitude)
+            # 4. Calculate distance and travel time
+            dist = haversine_distance(
+                user.latitude,
+                user.longitude,
+                don.latitude,
+                don.longitude
+            )
+
             transit_mins = estimate_transit_time_minutes(dist)
 
-            # Urgency check
+            # 5. Calculate urgency
             is_urgent = False
             hours_left = None
+
             if don.category == 'food' and don.food_detail:
-                diff = (don.food_detail.expiry_deadline - now).total_seconds() / 3600.0
-                hours_left = max(0.0, round(diff, 1))
-                if hours_left <= 4.0:
-                    is_urgent = True
+                expiry = don.food_detail.expiry_deadline
+
+                if expiry:
+                    diff = (expiry - now).total_seconds() / 3600.0
+                    hours_left = round(diff, 1)
+
+                    if hours_left <= 4.0:
+                        is_urgent = True
 
             if urgency_filter == 'yes' and not is_urgent:
                 continue
 
+            # 6. Add valid donations only
             donation_cards.append({
                 'donation': don,
                 'distance_km': dist,
@@ -585,15 +626,21 @@ def create_app(config_class=Config):
                 'hours_left': hours_left
             })
 
-        # Sort: Urgent food first, then shortest distance
-        donation_cards.sort(key=lambda x: (not x['is_urgent'], x['distance_km']))
+        # Urgent food first, then shortest distance
+        donation_cards.sort(
+            key=lambda x: (
+                not x['is_urgent'],
+                x['distance_km']
+            )
+        )
 
-        # Org active pickups
+        # Active pickups
         active_pickups_count = DonationAssignment.query.filter(
             DonationAssignment.organization_id == org.id,
             DonationAssignment.status.in_(['accepted', 'in_transit'])
         ).count()
 
+        # Completed pickups
         completed_pickups_count = DonationAssignment.query.filter(
             DonationAssignment.organization_id == org.id,
             DonationAssignment.status == 'completed'
@@ -609,96 +656,7 @@ def create_app(config_class=Config):
             urgency_filter=urgency_filter
         )
 
-    @app.route('/organization/accept-donation/<int:donation_id>', methods=['POST'])
-    @login_required
-    @role_required(['organization'])
-    def accept_donation(donation_id):
-        user = User.query.get(session['user_id'])
-        org = Organization.query.filter_by(user_id=user.id).first_or_404()
-        donation = Donation.query.get_or_404(donation_id)
-
-        if not org.is_verified:
-            flash('Your organization is pending verification by Admin. You cannot accept donations yet.', 'warning')
-            return redirect(url_for('org_dashboard'))
-
-        if donation.status not in ['available', 'requested']:
-            flash('This donation is no longer available.', 'warning')
-            return redirect(url_for('org_dashboard'))
-
-        volunteer_name = request.form.get('volunteer_name', user.full_name).strip()
-        volunteer_phone = request.form.get('volunteer_phone', user.phone).strip()
-        pickup_time_str = request.form.get('pickup_time')
-        notes = request.form.get('notes', '').strip()
-
-        if pickup_time_str:
-            scheduled_time = datetime.fromisoformat(pickup_time_str)
-        else:
-            scheduled_time = datetime.utcnow() + timedelta(hours=1)
-
-        assignment = DonationAssignment.query.filter_by(donation_id=donation.id).first()
-        if not assignment:
-            assignment = DonationAssignment(
-                donation_id=donation.id,
-                organization_id=org.id
-            )
-            db.session.add(assignment)
-
-        assignment.organization_id = org.id
-        assignment.status = 'accepted'
-        assignment.scheduled_pickup_time = scheduled_time
-        assignment.volunteer_name = volunteer_name
-        assignment.volunteer_phone = volunteer_phone
-        assignment.notes = notes
-
-        donation.status = 'accepted'
-        db.session.commit()
-
-        flash(f'Donation successfully accepted! Scheduled pickup for {scheduled_time.strftime("%d %b, %I:%M %p")}.', 'success')
-        return redirect(url_for('accepted_pickups'))
-
-    @app.route('/organization/pickups')
-    @login_required
-    @role_required(['organization'])
-    def accepted_pickups():
-        user = User.query.get(session['user_id'])
-        org = Organization.query.filter_by(user_id=user.id).first_or_404()
-
-        assignments = DonationAssignment.query.filter(
-            DonationAssignment.organization_id == org.id
-        ).order_by(DonationAssignment.created_at.desc()).all()
-
-        return render_template('accepted_pickups.html', assignments=assignments, org=org)
-
-    @app.route('/organization/update-pickup-status/<int:assignment_id>', methods=['POST'])
-    @login_required
-    @role_required(['organization'])
-    def update_pickup_status(assignment_id):
-        assignment = DonationAssignment.query.get_or_404(assignment_id)
-        new_status = request.form.get('status')
-        pin_entered = request.form.get('verification_pin', '').strip()
-
-        if new_status == 'in_transit':
-            assignment.status = 'in_transit'
-            assignment.donation.status = 'in_transit'
-            db.session.commit()
-            flash('Status updated: Volunteer is out for pickup!', 'info')
-
-        elif new_status == 'completed':
-            # Verify OTP PIN provided by donor
-            if pin_entered != assignment.donation.verification_pin:
-                flash('Incorrect Verification PIN! Please ask the donor for their 4-digit pickup PIN.', 'danger')
-                return redirect(url_for('accepted_pickups'))
-
-            assignment.status = 'completed'
-            assignment.actual_pickup_time = datetime.utcnow()
-            assignment.donation.status = 'completed'
-            assignment.donation.completed_at = datetime.utcnow()
-            db.session.commit()
-            flash('Donation verified and marked completed! Thank you for reducing waste.', 'success')
-
-        return redirect(url_for('accepted_pickups'))
-
-        # ==========================================
+    # ==========================================
     # DETAILS, HISTORY & CERTIFICATE
     # ==========================================
 
