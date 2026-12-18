@@ -233,7 +233,7 @@ def create_app(config_class=Config):
             email = request.form.get('email', '').strip().lower()
             password = request.form.get('password', '')
 
-            user = User.query.filter_by(email=email).first()
+            user = User.query.filter(db.func.lower(User.email) == email).first()
             if user and user.check_password(password):
                 if not user.is_active:
                     flash('Your account has been deactivated. Please contact support.', 'danger')
@@ -263,7 +263,7 @@ def create_app(config_class=Config):
     def register():
         if request.method == 'POST':
             role = request.form.get('role', 'donor')
-            email = request.form.get('email', '').strip()
+            email = request.form.get('email', '').strip().lower()
             password = request.form.get('password', '')
             full_name = request.form.get('full_name', '').strip()
             phone = request.form.get('phone', '').strip()
@@ -276,7 +276,7 @@ def create_app(config_class=Config):
             except ValueError:
                 lat, lon = 16.1853, 75.6968
 
-            if User.query.filter_by(email=email).first():
+            if User.query.filter(db.func.lower(User.email) == email).first():
                 flash('An account with this email already exists. Please log in.', 'warning')
                 return redirect(url_for('register'))
 
@@ -643,7 +643,7 @@ def create_app(config_class=Config):
 
         db.session.commit()
         flash('Donation accepted. It is now unavailable to all other organizations.', 'success')
-        return redirect(url_for('accepted_pickups'))
+        return redirect('/organization/active-pickups')
 
     @app.route('/donor/donation/<int:donation_id>/cancel', methods=['POST'])
     @login_required
@@ -669,6 +669,11 @@ def create_app(config_class=Config):
     def org_dashboard():
         user = User.query.get(session['user_id'])
         org = Organization.query.filter_by(user_id=user.id).first_or_404()
+
+        unavailable_requests = DonationRequest.query.filter_by(
+            organization_id=org.id,
+            status='unavailable'
+        ).order_by(DonationRequest.id.desc()).limit(5).all()
 
         category_filter = request.args.get('category', 'all')
         urgency_filter = request.args.get('urgent', 'all')
@@ -791,11 +796,76 @@ def create_app(config_class=Config):
             'org_dashboard.html',
             org=org,
             donation_cards=donation_cards,
+            unavailable_requests=unavailable_requests,
             active_pickups_count=active_pickups_count,
             completed_pickups_count=completed_pickups_count,
             category_filter=category_filter,
             urgency_filter=urgency_filter
         )
+
+    @app.route('/organization/pickups')
+    @app.route('/organization/active-pickups')
+    @login_required
+    @role_required(['organization'])
+    def accepted_pickups():
+        org = Organization.query.filter_by(
+            user_id=session['user_id']
+        ).first_or_404()
+        assignments = DonationAssignment.query.filter(
+            DonationAssignment.organization_id == org.id,
+            DonationAssignment.status.in_(['accepted', 'in_transit'])
+        ).order_by(
+            DonationAssignment.id.desc()
+        ).all()
+        return render_template(
+            'accepted_pickups.html',
+            assignments=assignments,
+            org=org
+        )
+
+    @app.route(
+        '/organization/update-pickup-status/<int:assignment_id>',
+        methods=['POST']
+    )
+    @login_required
+    @role_required(['organization'])
+    def update_pickup_status(assignment_id):
+        org = Organization.query.filter_by(
+            user_id=session['user_id']
+        ).first_or_404()
+        assignment = DonationAssignment.query.filter_by(
+            id=assignment_id,
+            organization_id=org.id
+        ).first_or_404()
+        new_status = request.form.get('status')
+
+        if new_status == 'in_transit' and assignment.status == 'accepted':
+            assignment.status = 'in_transit'
+            assignment.donation.status = 'in_transit'
+            db.session.commit()
+            flash('Status updated: Volunteer is out for pickup!', 'info')
+        elif new_status == 'completed' and assignment.status == 'in_transit':
+            pin_entered = request.form.get('verification_pin', '').strip()
+            if pin_entered != assignment.donation.verification_pin:
+                flash(
+                    'Incorrect Verification PIN! Please ask the donor for their 4-digit pickup PIN.',
+                    'danger'
+                )
+            else:
+                completed_at = datetime.utcnow()
+                assignment.status = 'completed'
+                assignment.actual_pickup_time = completed_at
+                assignment.donation.status = 'completed'
+                assignment.donation.completed_at = completed_at
+                db.session.commit()
+                flash(
+                    'Donation verified and marked completed! Thank you for reducing waste.',
+                    'success'
+                )
+        else:
+            flash('That pickup status change is not allowed.', 'warning')
+
+        return redirect('/organization/active-pickups')
 
     # ==========================================
     # DETAILS, HISTORY & CERTIFICATE

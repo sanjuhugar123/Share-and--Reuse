@@ -33,7 +33,7 @@
     </div>
 
     <div class="d-flex gap-2">
-      <a href="{{ url_for('accepted_pickups') }}" class="btn btn-outline-primary position-relative">
+      <a href="/organization/active-pickups" class="btn btn-outline-primary position-relative">
         <i class="bi bi-truck me-1"></i> Active Pickups
         {% if active_pickups_count > 0 %}
           <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger">
@@ -55,6 +55,20 @@
         <div class="fw-bold">Your organization profile is currently undergoing verification by the Admin.</div>
         <div class="small">You can browse matching listings, but will be able to dispatch pickups once verified. Contact admin@shareandreuse.org for expedited review.</div>
       </div>
+    </div>
+  {% endif %}
+
+  {% if unavailable_requests %}
+    <div class="alert alert-info rounded-4 mb-4 shadow-sm" role="alert">
+      <div class="fw-bold mb-2">
+        <i class="bi bi-info-circle-fill me-1"></i>
+        Some requested donations are no longer available
+      </div>
+      <ul class="mb-0">
+        {% for pickup_request in unavailable_requests %}
+          <li><strong>{{ pickup_request.donation.title }}</strong> was accepted by another organization first.</li>
+        {% endfor %}
+      </ul>
     </div>
   {% endif %}
 
