@@ -86,6 +86,26 @@ python app.py
 Open your web browser and visit:  
 👉 **`http://localhost:5000`**
 
+### Email OTP Setup for Registration
+For local development, the app reads `DATABASE_URL` from the root `.env` file when run with `python app.py`. Put your Neon connection string there to store users in Neon:
+
+```dotenv
+DATABASE_URL=postgresql://USER:PASSWORD@HOST/DBNAME?sslmode=require
+```
+
+Registration OTP delivery is separate from Neon and requires SMTP. Add your provider settings to the same `.env` file:
+
+```dotenv
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USERNAME=yourgmail@gmail.com
+SMTP_PASSWORD=your-google-app-password
+SMTP_FROM=yourgmail@gmail.com
+SMTP_USE_TLS=true
+```
+
+Replace these example values with credentials from your SMTP provider. For Gmail, use a Google App Password, not your normal account password. The `.env` file is ignored by Git; keep credentials private. Restart `python app.py` after saving the file. The OTP expires after 10 minutes; resending is limited to once per minute.
+
 ### 4. Run Automated Test Suite
 ```powershell
 python test_app.py

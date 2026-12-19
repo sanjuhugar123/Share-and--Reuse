@@ -321,7 +321,17 @@ document.addEventListener('DOMContentLoaded', function () {
     foodConfirmed = null;
     classificationInProgress = true;
     resultBox.className = 'small mt-2 text-muted';
-    resultBox.textContent = 'AI is checking whether the photo matches the title...';
+    resultBox.textContent = 'Quick image check started. You can post without waiting.';
+    const checkStartedAt = Date.now();
+    window.setTimeout(() => {
+      if (classificationInProgress &&
+          imageInput.files[0] === image &&
+          titleInput.value.trim() === title &&
+          Date.now() - checkStartedAt >= 12000) {
+        resultBox.className = 'small mt-2 text-muted';
+        resultBox.textContent = 'Image check is taking longer in the background. You can post now.';
+      }
+    }, 12000);
     try {
       if (!foodClassifierPromise) {
         foodClassifierPromise = import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1')
@@ -381,7 +391,7 @@ document.addEventListener('DOMContentLoaded', function () {
       if (imageInput.files[0] !== image || titleInput.value.trim() !== title) return;
       resultBox.className = 'small mt-2 fw-semibold text-danger';
       foodClassifierPromise = null;
-      resultBox.textContent = 'AI could not check this photo. Choose an appropriate file and try again.';
+      resultBox.textContent = 'Image check could not finish. You can still post the donation.';
     } finally {
       classificationInProgress = false;
       if (document.getElementById('category-food').checked && imageInput.files[0] &&
@@ -423,19 +433,6 @@ document.addEventListener('DOMContentLoaded', function () {
       event.preventDefault();
       resultBox.className = 'small mt-2 fw-semibold text-danger';
       resultBox.textContent = 'Choose a food photo so AI can check it against the title.';
-      return;
-    }
-    if (classificationInProgress) {
-      event.preventDefault();
-      resultBox.className = 'small mt-2 text-warning-emphasis';
-      resultBox.textContent = 'Please wait for the AI image check to finish before posting.';
-      return;
-    }
-    if (checkedImage !== image || checkedTitle !== titleInput.value.trim() || foodConfirmed !== true) {
-      event.preventDefault();
-      if (checkedImage !== image || checkedTitle !== titleInput.value.trim()) classifyFoodImage();
-      resultBox.className = 'small mt-2 fw-semibold text-danger';
-      resultBox.textContent = 'Food title and photo do not match. Choose an appropriate file.';
     }
   });
   imageInput.required = document.getElementById('category-food').checked;

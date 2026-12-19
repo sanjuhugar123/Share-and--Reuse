@@ -2,9 +2,14 @@
 import io
 from sqlalchemy import and_, func
 from flask import Response
+import hashlib
+import hmac
 import os
 import random
+import smtplib
+import time
 from datetime import datetime, timedelta
+from email.message import EmailMessage
 from functools import wraps
 from flask import (
     Flask, render_template, request, redirect, url_for, flash,
@@ -17,7 +22,7 @@ import re
 import urllib.request
 import urllib.error
 
-from config import Config
+from config import Config, LocalConfig
 from models import (
     db, User, Organization, Donation, FoodDetail,
     ClothesDetail, DonationAssignment, DonationRequest, ReportFeedback
@@ -42,6 +47,32 @@ def infer_quantity_unit(title, category='food'):
         if re.search(pattern, title):
             return unit
     return 'pieces' if category == 'clothes' else 'kg'
+
+
+def send_registration_otp(app, email, otp):
+    smtp_host = app.config.get('SMTP_HOST')
+    smtp_sender = app.config.get('SMTP_FROM') or app.config.get('SMTP_USERNAME')
+    if not smtp_host or not smtp_sender:
+        raise RuntimeError('Registration email delivery is not configured.')
+
+    message = EmailMessage()
+    message['Subject'] = 'Your Share & Reuse verification code'
+    message['From'] = smtp_sender
+    message['To'] = email
+    message.set_content(
+        f'Your Share & Reuse registration verification code is {otp}. '
+        'It expires in 10 minutes. If you did not request this code, you can ignore this email.'
+    )
+
+    with smtplib.SMTP(smtp_host, app.config.get('SMTP_PORT', 587), timeout=10) as server:
+        if app.config.get('SMTP_USE_TLS', True):
+            server.starttls()
+        smtp_username = app.config.get('SMTP_USERNAME')
+        smtp_password = app.config.get('SMTP_PASSWORD')
+        if smtp_username and smtp_password:
+            server.login(smtp_username, smtp_password)
+        server.send_message(message)
+
 
 def create_app(config_class=Config):
     app = Flask(__name__)
@@ -109,6 +140,86 @@ def create_app(config_class=Config):
 
     def reset_serializer():
         return URLSafeTimedSerializer(app.config['SECRET_KEY'], salt='password-reset')
+
+    def registration_otp_digest(email, otp):
+        secret = app.config['SECRET_KEY'].encode('utf-8')
+        return hmac.new(secret, f'{email}:{otp}'.encode('utf-8'), hashlib.sha256).hexdigest()
+
+    @app.route('/register/send-otp', methods=['POST'])
+    def send_registration_code():
+        data = request.get_json(silent=True) or {}
+        email_value = data.get('email', '') if isinstance(data, dict) else ''
+        if not isinstance(email_value, str):
+            return jsonify(error='Enter a valid email address.'), 400
+        email = email_value.strip().lower()
+        if not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', email):
+            return jsonify(error='Enter a valid email address.'), 400
+        if User.query.filter(db.func.lower(User.email) == email).first():
+            return jsonify(error='An account with this email already exists. Please log in.'), 409
+
+        now = int(time.time())
+        last_sent_at = session.get('registration_otp_last_sent_at', 0)
+        if now - last_sent_at < 60:
+            return jsonify(error='Please wait a minute before requesting another code.'), 429
+
+        otp = f'{random.SystemRandom().randint(0, 999999):06d}'
+        try:
+            send_registration_otp(app, email, otp)
+        except RuntimeError as exc:
+            app.logger.warning('Registration email delivery is not configured: %s', exc)
+            return jsonify(
+                error='Email OTP is not configured. Add your SMTP settings to the project .env file and restart the app.'
+            ), 503
+        except (OSError, smtplib.SMTPException) as exc:
+            app.logger.warning('Registration verification email could not be sent: %s', exc)
+            return jsonify(
+                error='The email provider rejected or could not deliver the message. Check SMTP settings and app password, then try again.'
+            ), 503
+
+        session.pop('verified_registration_email', None)
+        session.pop('registration_email_verified_until', None)
+        session['registration_otp_email'] = email
+        session['registration_otp_hash'] = registration_otp_digest(email, otp)
+        session['registration_otp_expires_at'] = now + 600
+        session['registration_otp_attempts'] = 0
+        session['registration_otp_last_sent_at'] = now
+        return jsonify(message='A verification code has been sent to your email.')
+
+    @app.route('/register/verify-otp', methods=['POST'])
+    def verify_registration_code():
+        data = request.get_json(silent=True) or {}
+        email_value = data.get('email', '') if isinstance(data, dict) else ''
+        otp_value = data.get('otp', '') if isinstance(data, dict) else ''
+        if not isinstance(email_value, str) or not isinstance(otp_value, str):
+            return jsonify(error='Enter the email address and 6-digit code.'), 400
+        email = email_value.strip().lower()
+        otp = otp_value.strip()
+        if session.get('registration_otp_email') != email:
+            return jsonify(error='Request a verification code for this email first.'), 400
+        if int(time.time()) >= session.get('registration_otp_expires_at', 0):
+            session.pop('registration_otp_hash', None)
+            session.pop('registration_otp_email', None)
+            session.pop('registration_otp_expires_at', None)
+            session.pop('registration_otp_attempts', None)
+            return jsonify(error='The code has expired. Request a new one.'), 400
+
+        attempts = session.get('registration_otp_attempts', 0)
+        if attempts >= 5:
+            return jsonify(error='Too many incorrect attempts. Request a new code.'), 429
+        session['registration_otp_attempts'] = attempts + 1
+        expected_hash = session.get('registration_otp_hash', '')
+        if not re.fullmatch(r'\d{6}', otp) or not hmac.compare_digest(
+            expected_hash, registration_otp_digest(email, otp)
+        ):
+            return jsonify(error='That verification code is incorrect.'), 400
+
+        session['verified_registration_email'] = email
+        session['registration_email_verified_until'] = int(time.time()) + 1800
+        session.pop('registration_otp_email', None)
+        session.pop('registration_otp_hash', None)
+        session.pop('registration_otp_expires_at', None)
+        session.pop('registration_otp_attempts', None)
+        return jsonify(message='Email verified. You can complete registration.')
 
     @app.route('/forgot-password', methods=['GET', 'POST'])
     def forgot_password():
@@ -280,6 +391,13 @@ def create_app(config_class=Config):
                 flash('An account with this email already exists. Please log in.', 'warning')
                 return redirect(url_for('register'))
 
+            if (
+                session.get('verified_registration_email') != email
+                or int(time.time()) >= session.get('registration_email_verified_until', 0)
+            ):
+                flash('Please verify your email address with the OTP before registering.', 'warning')
+                return redirect(url_for('register'))
+
             user = User(
                 email=email,
                 full_name=full_name,
@@ -297,6 +415,8 @@ def create_app(config_class=Config):
                 user.donor_type = request.form.get('donor_type', 'person')
                 db.session.add(user)
                 db.session.commit()
+                session.pop('verified_registration_email', None)
+                session.pop('registration_email_verified_until', None)
                 flash('Donor registration successful! Please log in.', 'success')
                 return redirect(url_for('login'))
 
@@ -327,6 +447,8 @@ def create_app(config_class=Config):
                 )
                 db.session.add(org)
                 db.session.commit()
+                session.pop('verified_registration_email', None)
+                session.pop('registration_email_verified_until', None)
                 flash('Organization registered successfully! It will be reviewed by Admin shortly.', 'info')
                 return redirect(url_for('login'))
 
@@ -1789,7 +1911,7 @@ def create_app(config_class=Config):
 # VERCEL ENTRY POINT
 # ==========================================
 
-app = create_app()
+app = create_app(LocalConfig if __name__ == '__main__' else Config)
 
 if __name__ == "__main__":
     app.run(  

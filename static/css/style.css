@@ -104,6 +104,195 @@ body {
   backdrop-filter: blur(4px);
 }
 
+/* Home page help chat */
+.site-chatbot {
+  position: fixed;
+  right: 1.25rem;
+  bottom: 1.25rem;
+  z-index: 1080;
+  font-family: inherit;
+}
+.chatbot-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.8rem 1.1rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--primary-color);
+  color: #fff;
+  font-weight: 700;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.25);
+}
+.chatbot-toggle:hover {
+  background: var(--primary-hover);
+}
+.chatbot-toggle:focus-visible,
+.chatbot-close:focus-visible,
+.chatbot-form button:focus-visible,
+.chatbot-quick-questions button:focus-visible {
+  outline: 3px solid #f59e0b;
+  outline-offset: 2px;
+}
+.chatbot-toggle i {
+  font-size: 1.2rem;
+}
+.chatbot-panel {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 0.75rem);
+  display: flex;
+  flex-direction: column;
+  width: min(370px, calc(100vw - 2rem));
+  height: min(520px, calc(100vh - 8rem));
+  min-height: 340px;
+  overflow: hidden;
+  border: 1px solid var(--border-color);
+  border-radius: 1rem;
+  background: #fff;
+  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.25);
+}
+.chatbot-panel[hidden] {
+  display: none;
+}
+.chatbot-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1rem 1.1rem;
+  background: #166534;
+  color: #fff;
+}
+.chatbot-header h2 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+}
+.chatbot-header p {
+  margin: 0.2rem 0 0;
+  color: #dcfce7;
+  font-size: 0.78rem;
+}
+.chatbot-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.15);
+  color: #fff;
+}
+.chatbot-messages {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.75rem;
+  overflow-y: auto;
+  padding: 1rem;
+  background: #f8fafc;
+}
+.chatbot-message {
+  max-width: 90%;
+  padding: 0.7rem 0.85rem;
+  border-radius: 1rem;
+  font-size: 0.88rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.chatbot-message-bot {
+  align-self: flex-start;
+  border: 1px solid var(--border-color);
+  border-bottom-left-radius: 0.3rem;
+  background: #fff;
+  color: var(--text-main);
+}
+.chatbot-message-user {
+  align-self: flex-end;
+  border-bottom-right-radius: 0.3rem;
+  background: #dcfce7;
+  color: #14532d;
+}
+.chatbot-message-link {
+  display: inline-block;
+  margin-top: 0.45rem;
+  color: #15803d;
+  font-weight: 700;
+}
+.chatbot-quick-questions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+.chatbot-quick-questions button {
+  padding: 0.4rem 0.65rem;
+  border: 1px solid #86efac;
+  border-radius: 999px;
+  background: #fff;
+  color: #166534;
+  font-size: 0.76rem;
+  text-align: left;
+}
+.chatbot-quick-questions button:hover {
+  background: #f0fdf4;
+}
+.chatbot-form {
+  display: flex;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border-top: 1px solid var(--border-color);
+  background: #fff;
+}
+.chatbot-form input {
+  min-width: 0;
+  flex: 1;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.65rem;
+  color: var(--text-main);
+}
+.chatbot-form input:focus {
+  border-color: var(--primary-color);
+  outline: 3px solid rgba(22, 163, 74, 0.18);
+}
+.chatbot-form button {
+  width: 2.75rem;
+  border: 0;
+  border-radius: 0.65rem;
+  background: var(--primary-color);
+  color: #fff;
+}
+.chatbot-form .chatbot-voice-button {
+  flex: 0 0 2.75rem;
+  background: #e2e8f0;
+  color: #14532d;
+}
+.chatbot-form .chatbot-voice-button[aria-pressed="true"] {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+.chatbot-form button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.chatbot-voice-status {
+  padding: 0 0.85rem 0.5rem;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+@media (max-width: 576px) {
+  .site-chatbot {
+    right: 0.75rem;
+    bottom: 0.75rem;
+  }
+  .chatbot-panel {
+    width: calc(100vw - 1.5rem);
+    height: min(520px, calc(100vh - 6.5rem));
+  }
+}
+
 /* Stats Counter Cards */
 .stat-card {
   background: white;

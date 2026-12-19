@@ -323,4 +323,67 @@
     </div>
   </div>
 </section>
+
+<div
+  class="site-chatbot"
+  id="site-chatbot"
+  data-register-url="{{ url_for('register') }}"
+  data-organization-register-url="{{ url_for('register', role='organization') }}"
+  data-login-url="{{ url_for('login') }}"
+  data-forgot-password-url="{{ url_for('forgot_password') }}"
+>
+  <button
+    type="button"
+    class="chatbot-toggle"
+    id="chatbot-toggle"
+    aria-expanded="false"
+    aria-controls="chatbot-panel"
+    aria-label="Open Share and Reuse help chat"
+  >
+    <i class="bi bi-chat-dots-fill" aria-hidden="true"></i>
+    <span>Ask us</span>
+  </button>
+
+  <section class="chatbot-panel" id="chatbot-panel" role="dialog" aria-labelledby="chatbot-title" hidden>
+    <header class="chatbot-header">
+      <div>
+        <h2 id="chatbot-title">Share &amp; Reuse Help</h2>
+        <p>Type or speak a question about the website</p>
+      </div>
+      <button type="button" class="chatbot-close" id="chatbot-close" aria-label="Close help chat">
+        <i class="bi bi-x-lg" aria-hidden="true"></i>
+      </button>
+    </header>
+
+    <div class="chatbot-messages" id="chatbot-messages" role="log" aria-live="polite" aria-relevant="additions">
+      <div class="chatbot-message chatbot-message-bot">
+        Hi! I can help with registration, login, donations, organizations, and pickups. Choose a question or type your own.
+      </div>
+      <div class="chatbot-quick-questions" aria-label="Common questions">
+        <button type="button" data-question="How do I register?">How do I register?</button>
+        <button type="button" data-question="How do I log in?">How do I log in?</button>
+        <button type="button" data-question="How can I donate food or clothes?">How can I donate?</button>
+        <button type="button" data-question="How does email OTP verification work?">Email OTP help</button>
+        <button type="button" data-question="How do organizations join?">Organization signup</button>
+        <button type="button" data-question="How do pickups work?">Pickup process</button>
+      </div>
+    </div>
+
+    <form class="chatbot-form" id="chatbot-form">
+      <label class="visually-hidden" for="chatbot-input">Ask a question about Share &amp; Reuse</label>
+      <input type="text" id="chatbot-input" name="question" maxlength="240" placeholder="Type your question..." autocomplete="off" required>
+      <button type="button" class="chatbot-voice-button" id="chatbot-voice" aria-label="Ask using your voice" aria-pressed="false" title="Ask using your voice">
+        <i class="bi bi-mic-fill" aria-hidden="true"></i>
+      </button>
+      <button type="submit" aria-label="Send question">
+        <i class="bi bi-send-fill" aria-hidden="true"></i>
+      </button>
+    </form>
+    <div class="chatbot-voice-status" id="chatbot-voice-status" aria-live="polite"></div>
+  </section>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="{{ url_for('static', filename='js/home-chatbot.js') }}"></script>
 {% endblock %}
