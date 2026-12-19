@@ -58,11 +58,24 @@ body {
 
 /* Hero Section */
 .hero-banner {
-  background: linear-gradient(135deg, #064e3b 0%, #065f46 50%, #047857 100%);
+  background: url('../images/share-reuse-home-background.jpeg') center 48% / cover no-repeat;
   color: white;
   padding: 4.5rem 0;
   position: relative;
   overflow: hidden;
+}
+.hero-banner::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    rgba(15, 23, 42, 0.62) 0%,
+    rgba(15, 23, 42, 0.38) 48%,
+    rgba(15, 23, 42, 0.08) 78%,
+    rgba(15, 23, 42, 0) 100%
+  );
+  pointer-events: none;
 }
 .hero-banner::after {
   content: '';
@@ -72,6 +85,23 @@ body {
   background-size: 24px 24px;
   opacity: 0.4;
   pointer-events: none;
+}
+.hero-banner h1 {
+  color: #ffffff !important;
+  text-shadow: 0 3px 10px rgba(0, 0, 0, 0.78), 0 1px 3px rgba(0, 0, 0, 0.95);
+}
+.hero-banner h1 .text-warning {
+  color: #ffe066 !important;
+  text-shadow: 0 3px 10px rgba(0, 0, 0, 0.82), 0 1px 3px rgba(0, 0, 0, 1);
+}
+.hero-banner .lead {
+  color: #ffffff !important;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.95), 0 1px 3px rgba(0, 0, 0, 1);
+}
+.hero-banner .btn-outline-light {
+  background: rgba(15, 23, 42, 0.38);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+  backdrop-filter: blur(4px);
 }
 
 /* Stats Counter Cards */
