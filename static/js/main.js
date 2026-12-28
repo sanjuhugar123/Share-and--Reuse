@@ -48,18 +48,34 @@ document.addEventListener('DOMContentLoaded', function () {
   const clothesRadio = document.getElementById('category-clothes');
   const foodSection = document.getElementById('food-specific-fields');
   const clothesSection = document.getElementById('clothes-specific-fields');
+  const titleInput = document.getElementById('donation-title');
+  const titleHelp = document.getElementById('donation-title-help');
 
   if (foodRadio && clothesRadio && foodSection && clothesSection) {
     function toggleCategories() {
       if (foodRadio.checked) {
         foodSection.style.display = 'block';
         clothesSection.style.display = 'none';
+        if (titleInput) {
+          titleInput.setAttribute('list', 'food-title-options');
+          titleInput.placeholder = 'e.g. Cooked meals, rice and dal, fresh fruits';
+        }
+        if (titleHelp) {
+          titleHelp.textContent = 'Choose a suggested food item or enter your own title.';
+        }
         // Enable/disable required attributes
         document.querySelectorAll('#food-specific-fields input, #food-specific-fields select').forEach(i => i.disabled = false);
         document.querySelectorAll('#clothes-specific-fields input, #clothes-specific-fields select').forEach(i => i.disabled = true);
       } else {
         foodSection.style.display = 'none';
         clothesSection.style.display = 'block';
+        if (titleInput) {
+          titleInput.setAttribute('list', 'clothes-title-options');
+          titleInput.placeholder = 'e.g. Sarees, kids clothing, blankets';
+        }
+        if (titleHelp) {
+          titleHelp.textContent = 'Choose a suggested clothing item or enter your own title.';
+        }
         document.querySelectorAll('#food-specific-fields input, #food-specific-fields select').forEach(i => i.disabled = true);
         document.querySelectorAll('#clothes-specific-fields input, #clothes-specific-fields select').forEach(i => i.disabled = false);
       }

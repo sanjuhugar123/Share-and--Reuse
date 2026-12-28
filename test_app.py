@@ -21,6 +21,12 @@ def test_workflow():
     print("    -> Donor logged in and redirected to Donor Dashboard.")
 
     print("[*] 3. Testing Create Donation (Food)...")
+    res = client.get('/donor/create-donation')
+    assert res.status_code == 200
+    assert b'food-title-options' in res.data
+    assert b'clothes-title-options' in res.data
+    assert b'Choose a suggested food item' in res.data
+
     res = client.post('/donor/create-donation', data={
         'category': 'food',
         'title': 'Test Extra Buffet Biryani',

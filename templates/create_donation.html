@@ -61,8 +61,42 @@
             
             <div class="row g-3 mb-4">
               <div class="col-md-8">
-                <label class="form-label small fw-semibold text-muted">Donation Title *</label>
-                <input type="text" class="form-control" name="title" id="donation-title" placeholder="e.g. Rice, fresh milk, 50 lunch servings" required>
+                <label for="donation-title" class="form-label small fw-semibold text-muted">Donation Title *</label>
+                <input
+                  type="text"
+                  class="form-control"
+                  name="title"
+                  id="donation-title"
+                  list="food-title-options"
+                  placeholder="e.g. Cooked meals, rice and dal, fresh fruits"
+                  aria-describedby="donation-title-help"
+                  required
+                >
+                <datalist id="food-title-options">
+                  <option value="Cooked meals"></option>
+                  <option value="Rice and dal"></option>
+                  <option value="Biryani"></option>
+                  <option value="Bread and bakery items"></option>
+                  <option value="Fresh fruits"></option>
+                  <option value="Fresh vegetables"></option>
+                  <option value="Milk and dairy products"></option>
+                  <option value="Packaged groceries"></option>
+                  <option value="Snacks"></option>
+                </datalist>
+                <datalist id="clothes-title-options">
+                  <option value="Shirts and T-shirts"></option>
+                  <option value="Trousers and jeans"></option>
+                  <option value="Sarees"></option>
+                  <option value="Kids' clothing"></option>
+                  <option value="Winter jackets"></option>
+                  <option value="Blankets"></option>
+                  <option value="Bedsheets and towels"></option>
+                  <option value="Shoes"></option>
+                  <option value="Damaged fabric scraps"></option>
+                </datalist>
+                <small id="donation-title-help" class="form-text text-muted">
+                  Choose a suggested food item or enter your own title.
+                </small>
               </div>
 
               <div class="col-md-2">
