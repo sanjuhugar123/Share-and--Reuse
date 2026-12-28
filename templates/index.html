@@ -122,6 +122,37 @@
   </div>
 </section>
 
+<!-- Food waste prevention video -->
+<section class="home-video-section py-5 bg-light" aria-labelledby="food-video-title">
+  <div class="container">
+    <div class="row align-items-center g-4 g-lg-5">
+      <div class="col-lg-4">
+        <span class="badge bg-success-subtle text-success px-3 py-2 rounded-pill fw-semibold">
+          <i class="bi bi-play-circle me-1"></i> See It in Action
+        </span>
+        <h2 class="fw-bold text-dark mt-3 mb-3" id="food-video-title">
+          Prevent Food Waste Through Sharing
+        </h2>
+        <p class="text-muted mb-0">
+          See how surplus food can be shared with local organizations instead of going to waste.
+          Share &amp; Reuse helps make that connection simple and timely.
+        </p>
+      </div>
+      <div class="col-lg-8">
+        <div class="home-video-frame">
+          <video controls playsinline preload="metadata" aria-label="Food waste prevention video">
+            <source
+              src="{{ url_for('static', filename='videos/food-prevention.mp4') }}"
+              type="video/mp4"
+            >
+            Your browser does not support HTML video.
+          </video>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
 <!-- How It Works Section -->
 <section class="py-5 bg-white">
   <div class="container">
