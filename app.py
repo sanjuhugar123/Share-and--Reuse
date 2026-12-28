@@ -5,6 +5,7 @@ from flask import Response
 import hashlib
 import hmac
 import os
+import ssl
 import random
 import smtplib
 import time
@@ -49,29 +50,202 @@ def infer_quantity_unit(title, category='food'):
     return 'pieces' if category == 'clothes' else 'kg'
 
 
-def send_registration_otp(app, email, otp):
-    smtp_host = app.config.get('SMTP_HOST')
-    smtp_sender = app.config.get('SMTP_FROM') or app.config.get('SMTP_USERNAME')
-    if not smtp_host or not smtp_sender:
-        raise RuntimeError('Registration email delivery is not configured.')
+def provision_configured_admin(app):
+    admin_email = (app.config.get('ADMIN_EMAIL') or '').strip().lower()
+    admin_password = app.config.get('ADMIN_PASSWORD')
 
-    message = EmailMessage()
-    message['Subject'] = 'Your Share & Reuse verification code'
-    message['From'] = smtp_sender
-    message['To'] = email
-    message.set_content(
-        f'Your Share & Reuse registration verification code is {otp}. '
-        'It expires in 10 minutes. If you did not request this code, you can ignore this email.'
+    if not admin_email and not admin_password:
+        return
+    if not admin_email or not admin_password:
+        raise RuntimeError(
+            'Set both ADMIN_EMAIL and ADMIN_PASSWORD to enable admin access.'
+        )
+    if len(admin_password) < 12:
+        raise RuntimeError('ADMIN_PASSWORD must be at least 12 characters long.')
+
+    matching_users = User.query.filter(
+        db.func.lower(User.email) == admin_email
+    ).all()
+    if len(matching_users) > 1:
+        raise RuntimeError(
+            'ADMIN_EMAIL matches multiple accounts; resolve duplicate emails first.'
+        )
+
+    admin = matching_users[0] if matching_users else None
+    if admin and admin.role != 'admin':
+        raise RuntimeError(
+            'ADMIN_EMAIL already belongs to a non-admin account.'
+        )
+
+    if not admin:
+        admin = User(
+            email=admin_email,
+            full_name=app.config.get('ADMIN_NAME') or 'System Administrator',
+            phone=app.config.get('ADMIN_PHONE') or '',
+            role='admin',
+            is_active=True,
+        )
+        db.session.add(admin)
+
+    admin.set_password(admin_password)
+    db.session.commit()
+
+
+def send_registration_otp(app, email, otp):
+    """
+    Send registration OTP using Gmail SMTP.
+    Supports STARTTLS on port 587 and SSL on port 465.
+    """
+
+    smtp_host = app.config.get('SMTP_HOST')
+    smtp_port = int(app.config.get('SMTP_PORT', 587))
+    smtp_username = app.config.get('SMTP_USERNAME')
+    smtp_password = app.config.get('SMTP_PASSWORD')
+    smtp_sender = (
+        app.config.get('SMTP_FROM')
+        or smtp_username
     )
 
-    with smtplib.SMTP(smtp_host, app.config.get('SMTP_PORT', 587), timeout=10) as server:
-        if app.config.get('SMTP_USE_TLS', True):
-            server.starttls()
-        smtp_username = app.config.get('SMTP_USERNAME')
-        smtp_password = app.config.get('SMTP_PASSWORD')
-        if smtp_username and smtp_password:
-            server.login(smtp_username, smtp_password)
-        server.send_message(message)
+    smtp_use_tls = app.config.get('SMTP_USE_TLS', True)
+    smtp_use_ssl = app.config.get('SMTP_USE_SSL', False)
+    smtp_timeout = int(app.config.get('SMTP_TIMEOUT', 30))
+
+    # Validate configuration
+    if not all([
+        smtp_host,
+        smtp_username,
+        smtp_password,
+        smtp_sender
+    ]):
+        raise RuntimeError(
+            'SMTP configuration is incomplete. '
+            'Check SMTP_HOST, SMTP_USERNAME, '
+            'SMTP_PASSWORD and SMTP_FROM.'
+        )
+
+    if smtp_use_tls and smtp_use_ssl:
+        raise RuntimeError(
+            'SMTP TLS and SSL cannot both be enabled.'
+        )
+
+    if smtp_use_tls and smtp_port != 587:
+        raise RuntimeError(
+            'STARTTLS requires SMTP port 587.'
+        )
+
+    if smtp_use_ssl and smtp_port != 465:
+        raise RuntimeError(
+            'SMTP SSL requires port 465.'
+        )
+
+    if not smtp_use_tls and not smtp_use_ssl:
+        raise RuntimeError(
+            'Enable SMTP TLS or SSL for Gmail.'
+        )
+
+    # Create OTP email
+    message = EmailMessage()
+
+    message['Subject'] = (
+        'Your Share & Reuse verification code'
+    )
+
+    message['From'] = smtp_sender
+    message['To'] = email
+
+    message.set_content(
+        f'Your Share & Reuse registration '
+        f'verification code is {otp}. '
+        'It expires in 10 minutes. '
+        'If you did not request this code, '
+        'you can ignore this email.'
+    )
+
+    context = ssl.create_default_context()
+
+    try:
+
+        if smtp_use_ssl:
+
+            # Port 465: Implicit SSL
+            with smtplib.SMTP_SSL(
+                smtp_host,
+                smtp_port,
+                timeout=smtp_timeout,
+                context=context
+            ) as server:
+
+                server.ehlo()
+
+                server.login(
+                    smtp_username,
+                    smtp_password
+                )
+
+                server.send_message(
+                    message,
+                    from_addr=smtp_sender,
+                    to_addrs=[email]
+                )
+
+        else:
+
+            # Port 587: STARTTLS
+            with smtplib.SMTP(
+                smtp_host,
+                smtp_port,
+                timeout=smtp_timeout
+            ) as server:
+
+                server.ehlo()
+
+                server.starttls(context=context)
+
+                server.ehlo()
+
+                server.login(
+                    smtp_username,
+                    smtp_password
+                )
+
+                server.send_message(
+                    message,
+                    from_addr=smtp_sender,
+                    to_addrs=[email]
+                )
+
+        app.logger.info(
+            'Registration OTP email successfully sent to %s',
+            email
+        )
+
+    except smtplib.SMTPAuthenticationError:
+        app.logger.exception(
+            'Gmail SMTP authentication failed.'
+        )
+        raise
+
+    except smtplib.SMTPServerDisconnected as exc:
+        app.logger.exception(
+            'Registration SMTP server disconnected.'
+        )
+        return jsonify(
+            error=(
+                'Gmail SMTP connection was interrupted. '
+                'Check the terminal logs for the exact cause.'
+            )
+        ), 503
+
+    except (OSError, smtplib.SMTPException) as exc:
+        app.logger.exception(
+            'Gmail SMTP email delivery failed.'
+        )
+        return jsonify(
+            error=(
+                'Gmail email delivery failed. '
+                'Check the terminal logs for details.'
+            )
+        ), 503
 
 
 def create_app(config_class=Config):
@@ -86,6 +260,17 @@ def create_app(config_class=Config):
     # Create database tables (including on Vercel cold starts)
     with app.app_context():
         db.create_all()
+        provision_configured_admin(app)
+
+    def is_configured_admin(user):
+        admin_email = (app.config.get('ADMIN_EMAIL') or '').strip().lower()
+        return bool(
+            admin_email
+            and user
+            and user.role == 'admin'
+            and user.is_active
+            and user.email.strip().lower() == admin_email
+        )
 
     # Auth helper decorators
     def login_required(f):
@@ -121,6 +306,13 @@ def create_app(config_class=Config):
         urgent_count = 0
         if 'user_id' in session:
             current_user = User.query.get(session['user_id'])
+            if (
+                current_user
+                and current_user.role == 'admin'
+                and not is_configured_admin(current_user)
+            ):
+                session.clear()
+                current_user = None
             if current_user and current_user.role == 'organization':
                 current_org = Organization.query.filter_by(user_id=current_user.id).first()
                 # Count active urgent food listings
@@ -166,12 +358,37 @@ def create_app(config_class=Config):
         try:
             send_registration_otp(app, email, otp)
         except RuntimeError as exc:
-            app.logger.warning('Registration email delivery is not configured: %s', exc)
+            app.logger.warning(
+                'Registration email delivery is not configured: %s', exc
+            )
             return jsonify(
                 error='Email OTP is not configured. Add your SMTP settings to the project .env file and restart the app.'
             ), 503
+        except smtplib.SMTPAuthenticationError as exc:
+            app.logger.warning(
+                'Registration SMTP authentication was rejected: %s', exc
+            )
+            return jsonify(
+                error='The email provider rejected the SMTP login. For Gmail, enable 2-Step Verification and use a current Google App Password (not your normal account password). Update SMTP_PASSWORD and restart the app.'
+            ), 503
+        except smtplib.SMTPRecipientsRefused as exc:
+            app.logger.warning(
+                'Registration email recipient was rejected: %s', exc
+            )
+            return jsonify(
+                error='The email provider rejected the recipient address. Check the address and the sending account’s mail restrictions.'
+            ), 503
+        except smtplib.SMTPServerDisconnected as exc:
+            app.logger.warning(
+                'Registration email server disconnected: %s', exc
+            )
+            return jsonify(
+                error='The email server closed the connection during sign-in or delivery. Check SMTP_USERNAME and SMTP_PASSWORD; for Gmail, create a new App Password and restart the app.'
+            ), 503
         except (OSError, smtplib.SMTPException) as exc:
-            app.logger.warning('Registration verification email could not be sent: %s', exc)
+            app.logger.warning(
+                'Registration verification email could not be sent: %s', exc
+            )
             return jsonify(
                 error='The email provider rejected or could not deliver the message. Check SMTP settings and app password, then try again.'
             ), 503
@@ -332,7 +549,10 @@ def create_app(config_class=Config):
     def login():
         if 'user_id' in session:
             user = User.query.get(session['user_id'])
-            if user:
+            if user and user.role == 'admin' and not is_configured_admin(user):
+                session.clear()
+                flash('This administrator account is not authorized.', 'danger')
+            elif user:
                 if user.role == 'donor':
                     return redirect(url_for('donor_dashboard'))
                 elif user.role == 'organization':
@@ -345,7 +565,11 @@ def create_app(config_class=Config):
             password = request.form.get('password', '')
 
             user = User.query.filter(db.func.lower(User.email) == email).first()
-            if user and user.check_password(password):
+            if (
+                user
+                and user.check_password(password)
+                and (user.role != 'admin' or is_configured_admin(user))
+            ):
                 if not user.is_active:
                     flash('Your account has been deactivated. Please contact support.', 'danger')
                     return redirect(url_for('login'))
@@ -374,6 +598,13 @@ def create_app(config_class=Config):
     def register():
         if request.method == 'POST':
             role = request.form.get('role', 'donor')
+            if role not in {'donor', 'organization'}:
+                flash(
+                    'Only donor and organization accounts can register.',
+                    'danger'
+                )
+                return redirect(url_for('register'))
+
             email = request.form.get('email', '').strip().lower()
             password = request.form.get('password', '')
             full_name = request.form.get('full_name', '').strip()
@@ -771,7 +1002,10 @@ def create_app(config_class=Config):
     @login_required
     def cancel_donation(donation_id):
         donation = Donation.query.get_or_404(donation_id)
-        if donation.donor_id != session['user_id'] and session.get('user_role') != 'admin':
+        user = User.query.get(session['user_id'])
+        if not user or (
+            donation.donor_id != user.id and not is_configured_admin(user)
+        ):
             flash('Unauthorized action.', 'danger')
             return redirect(url_for('donor_dashboard'))
 
@@ -1069,7 +1303,11 @@ def create_app(config_class=Config):
 
             user = User.query.get(session['user_id'])
 
-            if not user or user.role != 'admin':
+            if (
+                not user
+                or not user.is_active
+                or not is_configured_admin(user)
+            ):
                 flash(
                     'Access denied. Admin privileges required.',
                     'danger'

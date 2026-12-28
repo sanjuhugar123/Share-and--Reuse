@@ -32,20 +32,18 @@ Unlike ordinary donation portals, this system features **intelligent location-ba
 
 ---
 
-## 👥 User Roles & Demo Credentials
+## 👥 User Roles
 
-| Role | Name | Email | Password | Features |
-| :--- | :--- | :--- | :--- | :--- |
-| **Donor (Hotel)** | Hotel Basaveshwar Grand | `basaveshwar.hotel@gmail.com` | `donor123` | Post surplus buffet food, track pickup, view OTP PIN |
-| **Donor (Function Hall)** | Royal Palace Hall | `royalpalace.events@gmail.com` | `donor123` | Post banquet meals & linen scrap for recycling |
-| **Donor (College)** | BVVS Campus Central Mess | `bvvs.hostel@bvvs.edu` | `donor123` | Post packaged grains, rice, grocery surplus |
-| **Donor (Person)** | Rajesh K. Sharma | `rajesh.sharma@gmail.com` | `donor123` | Donate reusable kids winterwear |
-| **Organization (Orphanage)** | Sneha Deepa Children Home | `snehadheepa.orphanage@gmail.com` | `org123` | Accept meals & reusable kids clothing |
-| **Organization (Food Bank)** | Annapurna Food Network | `annapurna.seva@gmail.com` | `org123` | Urgent cooked meal rescue with transport vans |
-| **Organization (Recycler)** | GreenWeave Textile Recycling | `greenweave.recycling@gmail.com` | `org123` | Receive damaged fabric & textile cuts |
-| **Admin** | System Administrator | `admin@shareandreuse.org` | `admin123` | Verify NGOs, manage users, view Chart.js impact stats |
+| Role | Features |
+| :--- | :--- |
+| **Donor** | Post surplus food or reusable/damaged clothing, track pickups, and view handover PINs |
+| **Organization** | Accept donations, manage pickups, and confirm handovers |
+| **Admin** | Verify organizations, manage users, and view impact statistics |
 
-*(Note: The login page also provides 1-click buttons to auto-fill any of these accounts!)*
+The login page does not provide demo credentials. Admin access is provisioned for one
+configured account using private `ADMIN_EMAIL` and `ADMIN_PASSWORD` settings. Set both
+in the deployment environment or the local `.env` file before starting the app. Use a
+unique password of at least 12 characters; the app rejects unconfigured admin accounts.
 
 ---
 

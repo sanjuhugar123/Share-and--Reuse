@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta
-from app import create_app
+from app import create_app, provision_configured_admin
 from models import db, User, Organization, Donation, FoodDetail, ClothesDetail, DonationAssignment, ReportFeedback
 
 def seed_database():
@@ -8,24 +8,9 @@ def seed_database():
         # Clear existing tables
         db.drop_all()
         db.create_all()
+        provision_configured_admin(app)
         
         print("[*] Seeding Users...")
-        
-        # 1. Admin
-        admin = User(
-            email='admin@shareandreuse.org',
-            full_name='System Administrator',
-            phone='9876543210',
-            role='admin',
-            donor_type=None,
-            address='Administrative Hub, DC Office Road',
-            city='Bagalkote',
-            latitude=16.1853,
-            longitude=75.6968,
-            is_active=True
-        )
-        admin.set_password('admin123')
-        db.session.add(admin)
 
         # 2. Donors
         donor1 = User(

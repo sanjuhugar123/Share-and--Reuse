@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch
 
 from app import create_app
-from models import db, User
+from models import db, User, Donation
 
 
 class AuthConfig:
@@ -11,6 +11,11 @@ class AuthConfig:
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     UPLOAD_FOLDER = 'static/uploads'
     ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg'}
+
+
+class AdminAuthConfig(AuthConfig):
+    ADMIN_EMAIL = 'owner@example.com'
+    ADMIN_PASSWORD = 'private-admin-password'
 
 
 class OrganizationLoginTests(unittest.TestCase):
@@ -112,6 +117,27 @@ class OrganizationLoginTests(unittest.TestCase):
         with self.app.app_context():
             self.assertEqual(User.query.count(), 0)
 
+    def test_public_registration_cannot_create_an_admin(self):
+        response = self.client.post('/register', data={
+            'role': 'admin',
+            'full_name': 'Unexpected Admin',
+            'email': 'unexpected-admin@example.com',
+            'phone': '1234567890',
+            'password': 'valid-password',
+        })
+
+        self.assertEqual(response.status_code, 302)
+        with self.app.app_context():
+            self.assertEqual(User.query.count(), 0)
+
+    def test_login_page_does_not_expose_demo_credentials(self):
+        response = self.client.get('/login')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(b'Quick Demo Login', response.data)
+        self.assertNotIn(b'admin123', response.data)
+        self.assertNotIn(b'fillCredentials', response.data)
+
     def test_expired_registration_otp_cannot_verify_email(self):
         email = 'new.donor@example.com'
         with patch('app.send_registration_otp'):
@@ -136,6 +162,100 @@ class OrganizationLoginTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 503)
         self.assertIn('.env', response.get_json()['error'])
+
+
+class AdminAccessTests(unittest.TestCase):
+    def setUp(self):
+        self.app = create_app(AdminAuthConfig)
+        self.client = self.app.test_client()
+
+    def tearDown(self):
+        with self.app.app_context():
+            db.session.remove()
+            db.drop_all()
+            db.engine.dispose()
+
+    def test_only_configured_admin_can_log_in_and_open_admin_routes(self):
+        with self.app.app_context():
+            configured_admin = User.query.one()
+            self.assertEqual(configured_admin.email, 'owner@example.com')
+            configured_admin_id = configured_admin.id
+
+            legacy_admin = User(
+                email='admin@shareandreuse.org',
+                full_name='Legacy Admin',
+                phone='1234567890',
+                role='admin',
+            )
+            legacy_admin.set_password('admin123')
+            db.session.add(legacy_admin)
+            db.session.commit()
+            legacy_admin_id = legacy_admin.id
+
+            donor = User(
+                email='donor@example.com',
+                full_name='Local Donor',
+                phone='1234567890',
+                role='donor',
+            )
+            donor.set_password('valid-password')
+            db.session.add(donor)
+            db.session.flush()
+            donation = Donation(
+                donor_id=donor.id,
+                title='Food donation',
+                category='food',
+                description='Fresh food',
+                quantity=10,
+                quantity_unit='kg',
+                pickup_address='Main Street',
+                status='available',
+                verification_pin='4821',
+            )
+            db.session.add(donation)
+            db.session.commit()
+            donation_id = donation.id
+
+        rejected = self.client.post('/login', data={
+            'email': 'admin@shareandreuse.org',
+            'password': 'admin123',
+        })
+        self.assertEqual(rejected.status_code, 200)
+        with self.client.session_transaction() as session:
+            self.assertNotIn('user_id', session)
+            session['user_id'] = legacy_admin_id
+            session['user_role'] = 'admin'
+
+        denied = self.client.get('/admin/dashboard')
+        self.assertEqual(denied.status_code, 302)
+        with self.client.session_transaction() as session:
+            self.assertEqual(session['user_id'], legacy_admin_id)
+
+        denied_cancel = self.client.post(
+            f'/donor/donation/{donation_id}/cancel'
+        )
+        self.assertEqual(denied_cancel.status_code, 302)
+        with self.app.app_context():
+            self.assertEqual(
+                Donation.query.get(donation_id).status,
+                'available',
+            )
+
+        home = self.client.get('/')
+        self.assertNotIn(b'Admin Console', home.data)
+        with self.client.session_transaction() as session:
+            self.assertNotIn('user_id', session)
+
+        accepted = self.client.post('/login', data={
+            'email': 'owner@example.com',
+            'password': 'private-admin-password',
+        })
+        self.assertEqual(accepted.status_code, 302)
+        with self.client.session_transaction() as session:
+            self.assertEqual(session['user_id'], configured_admin_id)
+
+        dashboard = self.client.get('/admin/dashboard')
+        self.assertEqual(dashboard.status_code, 200)
 
 
 if __name__ == '__main__':

@@ -42,34 +42,6 @@
             </button>
           </form>
 
-          <!-- Quick Demo Logins for Examiner / Tester -->
-          <div class="mt-4 pt-3 border-top">
-            <div class="text-center mb-2">
-              <span class="badge bg-light text-muted border px-2 py-1 small fw-semibold">Quick Demo Login (1-Click)</span>
-            </div>
-            
-            <div class="d-grid gap-2">
-              <button type="button" class="btn btn-sm btn-outline-success text-start d-flex justify-content-between align-items-center" onclick="fillCredentials('basaveshwar.hotel@gmail.com', 'donor123')">
-                <span><i class="bi bi-building me-1"></i> <strong>Hotel Donor:</strong> Hotel Basaveshwar</span>
-                <span class="badge bg-success-subtle text-success">donor123</span>
-              </button>
-
-              <button type="button" class="btn btn-sm btn-outline-info text-start d-flex justify-content-between align-items-center" onclick="fillCredentials('snehadheepa.orphanage@gmail.com', 'org123')">
-                <span><i class="bi bi-heart me-1"></i> <strong>NGO/Orphanage:</strong> Sneha Deepa</span>
-                <span class="badge bg-info-subtle text-info">org123</span>
-              </button>
-
-              <button type="button" class="btn btn-sm btn-outline-purple text-start d-flex justify-content-between align-items-center" style="border-color: #c084fc; color: #7e22ce;" onclick="fillCredentials('greenweave.recycling@gmail.com', 'org123')">
-                <span><i class="bi bi-recycle me-1"></i> <strong>Textile Recycler:</strong> GreenWeave</span>
-                <span class="badge bg-light text-dark">org123</span>
-              </button>
-
-              <button type="button" class="btn btn-sm btn-outline-dark text-start d-flex justify-content-between align-items-center" onclick="fillCredentials('admin@shareandreuse.org', 'admin123')">
-                <span><i class="bi bi-shield-lock me-1"></i> <strong>Admin Console:</strong> Administrator</span>
-                <span class="badge bg-dark text-white">admin123</span>
-              </button>
-            </div>
-          </div>
         </div>
 
         <div class="app-card-header bg-light text-center py-3 border-top small text-muted">
@@ -79,14 +51,4 @@
     </div>
   </div>
 </div>
-{% endblock %}
-
-{% block extra_scripts %}
-<script>
-function fillCredentials(email, password) {
-  document.getElementById('email').value = email;
-  document.getElementById('password').value = password;
-  document.getElementById('password').focus();
-}
-</script>
 {% endblock %}

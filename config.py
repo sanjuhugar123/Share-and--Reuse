@@ -1,46 +1,91 @@
+
 import os
 from dotenv import dotenv_values
 
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
-_DOTENV_SETTINGS = dotenv_values(os.path.join(BASE_DIR, '.env'))
-_DATABASE_DOTENV_URL = _DOTENV_SETTINGS.get('DATABASE_URL')
-_SMTP_DOTENV_SETTINGS = {
-    key: value
-    for key, value in _DOTENV_SETTINGS.items()
-    if key.startswith('SMTP_')
-}
-del _DOTENV_SETTINGS
+
+# Load .env file
+_DOTENV_SETTINGS = dotenv_values(
+    os.path.join(BASE_DIR, '.env')
+)
+
+
+def get_setting(key, default=None):
+    """Get setting from environment or .env file."""
+    value = os.environ.get(key)
+
+    if value is None:
+        value = _DOTENV_SETTINGS.get(key)
+
+    if value is None or value == '':
+        return default
+
+    return value.strip() if isinstance(value, str) else value
+
+
+def get_bool_setting(key, default=False):
+    value = get_setting(key)
+
+    if value is None:
+        return default
+
+    return str(value).strip().lower() in (
+        'true', '1', 'yes', 'on'
+    )
+
+
+def postgres_url(database_url):
+    if not database_url:
+        return None
+
+    if database_url.startswith('postgres://'):
+        return database_url.replace(
+            'postgres://',
+            'postgresql+psycopg2://',
+            1
+        )
+
+    if database_url.startswith('postgresql://'):
+        return database_url.replace(
+            'postgresql://',
+            'postgresql+psycopg2://',
+            1
+        )
+
+    return database_url
 
 
 class Config:
 
-    SECRET_KEY = os.environ.get(
+    SECRET_KEY = get_setting(
         'SECRET_KEY',
         'development-only-secret-key'
     )
 
+    # Admin account is provisioned from private deployment settings.
+    ADMIN_EMAIL = get_setting('ADMIN_EMAIL')
+    ADMIN_PASSWORD = get_setting('ADMIN_PASSWORD')
+    ADMIN_NAME = get_setting('ADMIN_NAME', 'System Administrator')
+    ADMIN_PHONE = get_setting('ADMIN_PHONE', '')
+
     # Database configuration
-    DATABASE_URL = os.environ.get('DATABASE_URL')
+    DATABASE_URL = get_setting('DATABASE_URL')
 
     if DATABASE_URL:
-        # Handle PostgreSQL connection URLs
-        if DATABASE_URL.startswith('postgres://'):
-            DATABASE_URL = DATABASE_URL.replace(
-                'postgres://',
-                'postgresql://',
-                1
-            )
-
-        SQLALCHEMY_DATABASE_URI = DATABASE_URL
-
+        SQLALCHEMY_DATABASE_URI = postgres_url(DATABASE_URL)
     else:
-        # Local development database
         SQLALCHEMY_DATABASE_URI = (
             'sqlite:///' +
             os.path.join(BASE_DIR, 'share_and_reuse.db')
         )
 
     SQLALCHEMY_TRACK_MODIFICATIONS = False
+
+    SQLALCHEMY_ENGINE_OPTIONS = {
+        'pool_pre_ping': True,
+        'pool_recycle': 300,
+        'pool_timeout': 30,
+    }
 
     # Upload configuration
     if os.environ.get('VERCEL'):
@@ -54,31 +99,70 @@ class Config:
 
     MAX_CONTENT_LENGTH = 16 * 1024 * 1024
 
-    # Optional Hugging Face compatible image-classification endpoint.
-    FOOD_CLASSIFIER_URL = os.environ.get('FOOD_CLASSIFIER_URL')
-    FOOD_CLASSIFIER_TOKEN = os.environ.get('FOOD_CLASSIFIER_TOKEN')
+    # Food image classification
+    FOOD_CLASSIFIER_URL = get_setting('FOOD_CLASSIFIER_URL')
+    FOOD_CLASSIFIER_TOKEN = get_setting('FOOD_CLASSIFIER_TOKEN')
 
-    # Registration email verification
-    SMTP_HOST = os.environ.get('SMTP_HOST') or _SMTP_DOTENV_SETTINGS.get('SMTP_HOST')
-    SMTP_PORT = int(os.environ.get('SMTP_PORT') or _SMTP_DOTENV_SETTINGS.get('SMTP_PORT') or '587')
-    SMTP_USERNAME = os.environ.get('SMTP_USERNAME') or _SMTP_DOTENV_SETTINGS.get('SMTP_USERNAME')
-    SMTP_PASSWORD = os.environ.get('SMTP_PASSWORD') or _SMTP_DOTENV_SETTINGS.get('SMTP_PASSWORD')
-    SMTP_FROM = os.environ.get('SMTP_FROM') or _SMTP_DOTENV_SETTINGS.get('SMTP_FROM')
-    SMTP_USE_TLS = (
-        os.environ.get('SMTP_USE_TLS')
-        or _SMTP_DOTENV_SETTINGS.get('SMTP_USE_TLS')
-        or 'true'
-    ).lower() == 'true'
+    # ==================================
+    # Gmail SMTP configuration
+    # ==================================
 
+    SMTP_HOST = get_setting(
+    'SMTP_HOST',
+    'smtp.gmail.com'
+    )
+
+    SMTP_PORT = int(
+    get_setting('SMTP_PORT', '587')
+    )
+
+    SMTP_USERNAME = get_setting('SMTP_USERNAME')
+
+    SMTP_PASSWORD = get_setting('SMTP_PASSWORD')
+
+    SMTP_FROM = get_setting(
+    'SMTP_FROM',
+    SMTP_USERNAME
+    )
+
+    SMTP_USE_TLS = get_bool_setting(
+    'SMTP_USE_TLS',
+    True
+    )
+
+    SMTP_USE_SSL = get_bool_setting(
+    'SMTP_USE_SSL',
+    False
+    )
+
+    SMTP_TIMEOUT = int(
+    get_setting('SMTP_TIMEOUT', '30')
+    )
+    # Prevent conflicting SSL and TLS settings
+    if SMTP_USE_TLS and SMTP_USE_SSL:
+        raise ValueError(
+            'SMTP_USE_TLS and SMTP_USE_SSL cannot both be true.'
+        )
+
+    if SMTP_USE_SSL and SMTP_PORT != 465:
+        raise ValueError(
+            'SMTP SSL should use port 465.'
+        )
+
+    if SMTP_USE_TLS and SMTP_PORT != 587:
+        raise ValueError(
+            'SMTP STARTTLS should use port 587.'
+        )
+
+    # Allowed upload extensions
     ALLOWED_EXTENSIONS = {
-        'png', 'jpg', 'jpeg', 'webp', 'gif'
+        'png',
+        'jpg',
+        'jpeg',
+        'webp',
+        'gif'
     }
 
 
 class LocalConfig(Config):
-    DATABASE_URL = os.environ.get('DATABASE_URL') or _DATABASE_DOTENV_URL
-
-    if DATABASE_URL:
-        if DATABASE_URL.startswith('postgres://'):
-            DATABASE_URL = DATABASE_URL.replace('postgres://', 'postgresql://', 1)
-        SQLALCHEMY_DATABASE_URI = DATABASE_URL
+    pass

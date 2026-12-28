@@ -89,23 +89,27 @@ def test_workflow():
     client.get('/logout')
 
     print("[*] 7. Testing Admin Dashboard & Verification...")
-    res = client.post('/login', data={
-        'email': 'admin@shareandreuse.org',
-        'password': 'admin123'
-    }, follow_redirects=True)
-    assert res.status_code == 200
-    # Keep this assertion aligned with the current admin dashboard heading.
-    assert b"Admin Dashboard" in res.data
-    print("    -> Admin logged in to Admin Console.")
+    admin_email = app.config.get('ADMIN_EMAIL')
+    admin_password = app.config.get('ADMIN_PASSWORD')
+    if admin_email and admin_password:
+        res = client.post('/login', data={
+            'email': admin_email,
+            'password': admin_password
+        }, follow_redirects=True)
+        assert res.status_code == 200
+        assert b"Admin Dashboard" in res.data
+        print("    -> Configured admin logged in to Admin Console.")
 
-    with app.app_context():
-        pending_org = Organization.query.filter_by(is_verified=False).first()
-        if pending_org:
-            res = client.post(f'/admin/verify-org/{pending_org.id}', data={
-                'action': 'approve'
-            }, follow_redirects=True)
-            assert res.status_code == 200
-            print(f"    -> Admin successfully approved Organization #{pending_org.id}.")
+        with app.app_context():
+            pending_org = Organization.query.filter_by(is_verified=False).first()
+            if pending_org:
+                res = client.post(f'/admin/verify-org/{pending_org.id}', data={
+                    'action': 'approve'
+                }, follow_redirects=True)
+                assert res.status_code == 200
+                print(f"    -> Admin successfully approved Organization #{pending_org.id}.")
+    else:
+        print("    -> Skipped; configure ADMIN_EMAIL and ADMIN_PASSWORD to test admin.")
 
     print("\n[ALL TESTS PASSED SUCCESSFULLY!]")
 
