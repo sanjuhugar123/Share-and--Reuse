@@ -223,6 +223,79 @@
 
   </div>
 
+  <!-- DONOR RECOGNITION -->
+  <h5 class="fw-bold mb-3">
+    <i class="bi bi-trophy-fill text-warning me-2"></i>Donor Recognition
+  </h5>
+
+  <div class="row g-3 mb-4">
+    <div class="col-lg-5">
+      <div class="app-card shadow-sm h-100"
+           style="background: linear-gradient(135deg, #fff8e1, #ffffff);">
+        <div class="app-card-body p-4">
+          <span class="badge bg-warning text-dark mb-3">
+            <i class="bi bi-award-fill me-1"></i> {{ donor_month_name }}
+          </span>
+          {% if donor_of_month %}
+            <div class="d-flex align-items-center gap-3">
+              <div class="rounded-circle bg-warning text-dark d-flex align-items-center justify-content-center fw-bold fs-3"
+                   style="width:72px;height:72px;">
+                {{ donor_of_month[0].full_name[:1] }}
+              </div>
+              <div>
+                <div class="text-muted small">Donor of the Month</div>
+                <h4 class="fw-bold text-dark mb-1">{{ donor_of_month[0].full_name }}</h4>
+                <div class="text-success fw-semibold">
+                  {{ donor_of_month[1] }} completed donation{% if donor_of_month[1] != 1 %}s{% endif %}
+                </div>
+              </div>
+            </div>
+          {% else %}
+            <h4 class="fw-bold text-dark mb-1">No winner yet</h4>
+            <div class="text-muted small">Completed donations for {{ donor_month_name }} will appear here.</div>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+
+    <div class="col-lg-7">
+      <div class="app-card shadow-sm h-100">
+        <div class="app-card-header bg-white">
+          <span class="fw-bold text-dark">
+            <i class="bi bi-bar-chart-line-fill text-primary me-2"></i>Top Donors
+          </span>
+        </div>
+        <div class="table-responsive">
+          <table class="table table-hover align-middle mb-0">
+            <thead class="table-light">
+              <tr>
+                <th class="ps-4">Donor</th>
+                <th class="text-end pe-4">Completed Donations</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for donor, donation_count in top_donors %}
+                <tr>
+                  <td class="ps-4">
+                    <div class="fw-semibold">{{ donor.full_name }}</div>
+                    <div class="small text-muted">{{ donor.donor_type or 'General Donor' }}</div>
+                  </td>
+                  <td class="text-end pe-4">
+                    <span class="badge bg-success-subtle text-success">{{ donation_count }}</span>
+                  </td>
+                </tr>
+              {% else %}
+                <tr>
+                  <td colspan="2" class="text-center py-4 text-muted">No completed donations yet.</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- CHARTS -->
   <div class="row g-4 mb-4">
 

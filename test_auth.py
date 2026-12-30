@@ -1,7 +1,8 @@
 import unittest
-from unittest.mock import patch
+import smtplib
+from unittest.mock import MagicMock, patch
 
-from app import create_app
+from app import create_app, send_password_reset_otp
 from models import db, User, Donation
 
 
@@ -51,6 +52,116 @@ class OrganizationLoginTests(unittest.TestCase):
         with self.client.session_transaction() as session:
             self.assertEqual(session['user_id'], user_id)
             self.assertEqual(session['user_role'], 'organization')
+
+    def test_login_ignores_external_next_url(self):
+        with self.app.app_context():
+            user = User(
+                email='donor@example.com',
+                full_name='Local Donor',
+                phone='9876543210',
+                role='donor',
+            )
+            user.set_password('valid-password')
+            db.session.add(user)
+            db.session.commit()
+
+        response = self.client.post(
+            '/login?next=https://example.com/phishing',
+            data={'email': 'donor@example.com', 'password': 'valid-password'},
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response.headers['Location'].endswith('/donor/dashboard'))
+        self.assertNotIn('example.com', response.headers['Location'])
+
+    def test_deactivated_account_session_is_cleared(self):
+        with self.app.app_context():
+            user = User(
+                email='donor@example.com',
+                full_name='Local Donor',
+                phone='9876543210',
+                role='donor',
+            )
+            user.set_password('valid-password')
+            db.session.add(user)
+            db.session.commit()
+            user_id = user.id
+
+        with self.client.session_transaction() as session:
+            session['user_id'] = user_id
+
+        with self.app.app_context():
+            User.query.get(user_id).is_active = False
+            db.session.commit()
+
+        response = self.client.get('/history')
+        self.assertEqual(response.status_code, 302)
+        self.assertIn('/login', response.headers['Location'])
+        with self.client.session_transaction() as session:
+            self.assertNotIn('user_id', session)
+
+    def test_donation_rejects_invalid_quantity_without_creating_listing(self):
+        with self.app.app_context():
+            user = User(
+                email='donor@example.com',
+                full_name='Local Donor',
+                phone='9876543210',
+                role='donor',
+            )
+            user.set_password('valid-password')
+            db.session.add(user)
+            db.session.commit()
+            user_id = user.id
+
+        with self.client.session_transaction() as session:
+            session['user_id'] = user_id
+            session['user_role'] = 'donor'
+
+        response = self.client.post('/donor/create-donation', data={
+            'category': 'food',
+            'title': 'Cooked meals',
+            'description': 'Fresh meals for pickup',
+            'quantity': 'not-a-number',
+            'pickup_address': 'Main Street',
+            'city': 'Bagalkote',
+        }, follow_redirects=True)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'valid quantity greater than zero', response.data)
+        with self.app.app_context():
+            self.assertEqual(Donation.query.count(), 0)
+
+    def test_public_donation_detail_hides_exact_pickup_location(self):
+        with self.app.app_context():
+            user = User(
+                email='donor@example.com',
+                full_name='Local Donor',
+                phone='9876543210',
+                role='donor',
+            )
+            user.set_password('valid-password')
+            db.session.add(user)
+            db.session.flush()
+            donation = Donation(
+                donor_id=user.id,
+                title='Prepared food donation',
+                category='food',
+                description='Fresh food',
+                quantity=10,
+                quantity_unit='kg',
+                pickup_address='Private House 123',
+                city='Bagalkote',
+                status='available',
+                verification_pin='4821',
+            )
+            db.session.add(donation)
+            db.session.commit()
+            donation_id = donation.id
+
+        response = self.client.get(f'/donation/{donation_id}')
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'Bagalkote', response.data)
+        self.assertNotIn(b'Private House 123', response.data)
 
     def test_organization_registration_normalizes_email_and_rejects_case_variant_duplicate(self):
         registration = {
@@ -117,6 +228,47 @@ class OrganizationLoginTests(unittest.TestCase):
         with self.app.app_context():
             self.assertEqual(User.query.count(), 0)
 
+    def test_registration_resend_rate_limit_returns_retry_after(self):
+        with patch('app.send_registration_otp') as send_otp:
+            first_response = self.client.post('/register/send-otp', json={
+                'email': 'new.donor@example.com',
+            })
+            second_response = self.client.post('/register/send-otp', json={
+                'email': 'new.donor@example.com',
+            })
+
+        self.assertEqual(first_response.status_code, 200)
+        self.assertEqual(second_response.status_code, 429)
+        self.assertEqual(second_response.headers['Retry-After'], '60')
+        self.assertIn(b'Please wait 60 seconds', second_response.data)
+        send_otp.assert_called_once()
+
+    def test_failed_registration_delivery_does_not_start_resend_cooldown(self):
+        with patch(
+            'app.send_registration_otp',
+            side_effect=smtplib.SMTPServerDisconnected('temporary disconnect'),
+        ):
+            response = self.client.post('/register/send-otp', json={
+                'email': 'new.donor@example.com',
+            })
+
+        self.assertEqual(response.status_code, 503)
+        with self.client.session_transaction() as session:
+            self.assertNotIn('registration_otp_last_sent_at', session)
+
+    def test_old_unconfirmed_registration_session_can_retry_immediately(self):
+        with self.client.session_transaction() as session:
+            session['registration_otp_last_sent_at'] = 9999999999
+            session['registration_otp_email'] = 'new.donor@example.com'
+
+        with patch('app.send_registration_otp') as send_otp:
+            response = self.client.post('/register/send-otp', json={
+                'email': 'new.donor@example.com',
+            })
+
+        self.assertEqual(response.status_code, 200)
+        send_otp.assert_called_once()
+
     def test_public_registration_cannot_create_an_admin(self):
         response = self.client.post('/register', data={
             'role': 'admin',
@@ -137,6 +289,137 @@ class OrganizationLoginTests(unittest.TestCase):
         self.assertNotIn(b'Quick Demo Login', response.data)
         self.assertNotIn(b'admin123', response.data)
         self.assertNotIn(b'fillCredentials', response.data)
+        self.assertIn(b'toggle-login-password', response.data)
+        self.assertIn(b'Show password', response.data)
+
+    def test_password_reset_otp_is_emailed_and_verifies_account_control(self):
+        with self.app.app_context():
+            user = User(
+                email='donor@example.com',
+                full_name='Local Donor',
+                phone='9876543210',
+                role='donor',
+            )
+            user.set_password('old-password')
+            db.session.add(user)
+            db.session.commit()
+
+        with patch('app.send_password_reset_otp') as send_reset:
+            response = self.client.post(
+                '/forgot-password',
+                data={'email': 'DONOR@example.com'},
+                follow_redirects=True,
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'reset code has been sent', response.data)
+        self.assertIn(b'name="otp"', response.data)
+        self.assertNotIn(b'/reset-password/', response.data)
+        send_reset.assert_called_once()
+        sent_email, otp = send_reset.call_args.args[1:]
+        self.assertEqual(sent_email, 'donor@example.com')
+        self.assertRegex(otp, r'^\d{6}$')
+
+        response = self.client.post('/reset-password', data={
+            'otp': otp,
+            'password': 'new-password',
+            'confirm_password': 'new-password',
+        }, follow_redirects=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'Password updated', response.data)
+        with self.app.app_context():
+            user = User.query.one()
+            self.assertTrue(user.check_password('new-password'))
+
+    def test_password_reset_does_not_send_code_when_email_delivery_fails(self):
+        with self.app.app_context():
+            user = User(
+                email='donor@example.com',
+                full_name='Local Donor',
+                phone='9876543210',
+                role='donor',
+            )
+            user.set_password('old-password')
+            db.session.add(user)
+            db.session.commit()
+
+        with patch(
+            'app.send_password_reset_otp',
+            side_effect=RuntimeError('SMTP configuration is incomplete.'),
+        ):
+            response = self.client.post(
+                '/forgot-password',
+                data={'email': 'donor@example.com'},
+                follow_redirects=True,
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'could not send a password reset code', response.data)
+        self.assertNotIn(b'/reset-password/', response.data)
+
+    def test_password_reset_code_rejects_invalid_and_expired_values(self):
+        with self.app.app_context():
+            user = User(
+                email='donor@example.com',
+                full_name='Local Donor',
+                phone='9876543210',
+                role='donor',
+            )
+            user.set_password('old-password')
+            db.session.add(user)
+            db.session.commit()
+
+        with patch('app.send_password_reset_otp') as send_reset:
+            self.client.post('/forgot-password', data={
+                'email': 'donor@example.com',
+            })
+        otp = send_reset.call_args.args[2]
+        wrong_otp = '000000' if otp != '000000' else '000001'
+        response = self.client.post('/reset-password', data={
+            'otp': wrong_otp,
+            'password': 'new-password',
+            'confirm_password': 'new-password',
+        }, follow_redirects=True)
+        self.assertIn(b'reset code is incorrect', response.data)
+
+        with self.client.session_transaction() as session:
+            session['password_reset_otp_expires_at'] = 0
+        response = self.client.post('/reset-password', data={
+            'otp': otp,
+            'password': 'new-password',
+            'confirm_password': 'new-password',
+        }, follow_redirects=True)
+        self.assertIn(b'reset code has expired', response.data)
+        with self.app.app_context():
+            self.assertTrue(User.query.one().check_password('old-password'))
+
+    def test_password_reset_code_email_contains_the_one_time_code(self):
+        self.app.config.update({
+            'SMTP_HOST': 'smtp.example.com',
+            'SMTP_PORT': 587,
+            'SMTP_USERNAME': 'sender@example.com',
+            'SMTP_PASSWORD': 'test-smtp-password',
+            'SMTP_FROM': 'sender@example.com',
+            'SMTP_USE_TLS': True,
+            'SMTP_USE_SSL': False,
+        })
+        smtp_client = MagicMock()
+        smtp_server = smtp_client.__enter__.return_value
+        otp = '012345'
+
+        with patch('app.smtplib.SMTP', return_value=smtp_client) as smtp:
+            send_password_reset_otp(
+                self.app,
+                'donor@example.com',
+                otp,
+            )
+
+        smtp.assert_called_once()
+        smtp_server.send_message.assert_called_once()
+        message = smtp_server.send_message.call_args.args[0]
+        self.assertEqual(message['To'], 'donor@example.com')
+        self.assertIn(otp, message.get_content())
+        self.assertIn('expires in 10 minutes', message.get_content())
 
     def test_expired_registration_otp_cannot_verify_email(self):
         email = 'new.donor@example.com'

@@ -33,6 +33,8 @@ class OrganizationPickupTests(unittest.TestCase):
                 org_type='ngo',
                 registration_no='TEST-001',
             )
+            db.session.add(self.org)
+            db.session.flush()
             donor = User(
                 email='donor@example.com',
                 full_name='Local Donor',

@@ -270,6 +270,15 @@ body {
   border-color: var(--primary-color);
   outline: 3px solid rgba(22, 163, 74, 0.18);
 }
+.chatbot-form .chatbot-voice-language {
+  max-width: 5.5rem;
+  padding: 0.5rem 0.3rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.65rem;
+  background: #fff;
+  color: var(--text-main);
+  font-size: 0.8rem;
+}
 .chatbot-form button {
   width: 2.75rem;
   border: 0;

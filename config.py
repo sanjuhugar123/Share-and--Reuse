@@ -61,6 +61,13 @@ class Config:
         'SECRET_KEY',
         'development-only-secret-key'
     )
+    DEBUG = get_bool_setting('FLASK_DEBUG', False)
+    SESSION_COOKIE_HTTPONLY = True
+    SESSION_COOKIE_SAMESITE = 'Lax'
+    SESSION_COOKIE_SECURE = get_bool_setting(
+        'SESSION_COOKIE_SECURE',
+        bool(os.environ.get('VERCEL'))
+    )
 
     # Admin account is provisioned from private deployment settings.
     ADMIN_EMAIL = get_setting('ADMIN_EMAIL')
@@ -84,7 +91,6 @@ class Config:
     SQLALCHEMY_ENGINE_OPTIONS = {
         'pool_pre_ping': True,
         'pool_recycle': 300,
-        'pool_timeout': 30,
     }
 
     # Upload configuration
@@ -103,17 +109,17 @@ class Config:
     FOOD_CLASSIFIER_URL = get_setting('FOOD_CLASSIFIER_URL')
     FOOD_CLASSIFIER_TOKEN = get_setting('FOOD_CLASSIFIER_TOKEN')
 
-    # ==================================
-    # Gmail SMTP configuration
+      # ==================================
+    # Brevo SMTP configuration
     # ==================================
 
     SMTP_HOST = get_setting(
-    'SMTP_HOST',
-    'smtp.gmail.com'
+        'SMTP_HOST',
+        'smtp-relay.brevo.com'
     )
 
     SMTP_PORT = int(
-    get_setting('SMTP_PORT', '587')
+        get_setting('SMTP_PORT', '587')
     )
 
     SMTP_USERNAME = get_setting('SMTP_USERNAME')
@@ -121,23 +127,24 @@ class Config:
     SMTP_PASSWORD = get_setting('SMTP_PASSWORD')
 
     SMTP_FROM = get_setting(
-    'SMTP_FROM',
-    SMTP_USERNAME
+        'SMTP_FROM',
+        SMTP_USERNAME
     )
 
     SMTP_USE_TLS = get_bool_setting(
-    'SMTP_USE_TLS',
-    True
+        'SMTP_USE_TLS',
+        True
     )
 
     SMTP_USE_SSL = get_bool_setting(
-    'SMTP_USE_SSL',
-    False
+        'SMTP_USE_SSL',
+        False
     )
 
     SMTP_TIMEOUT = int(
-    get_setting('SMTP_TIMEOUT', '30')
+        get_setting('SMTP_TIMEOUT', '30')
     )
+
     # Prevent conflicting SSL and TLS settings
     if SMTP_USE_TLS and SMTP_USE_SSL:
         raise ValueError(

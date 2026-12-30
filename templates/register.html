@@ -221,7 +221,28 @@ const registrationForm = document.getElementById('register-form');
 const registrationEmail = document.getElementById('register-email');
 const registrationOtp = document.getElementById('registration-otp');
 const otpStatus = document.getElementById('registration-otp-status');
+const sendOtpButton = document.getElementById('send-registration-otp');
 let verifiedRegistrationEmail = null;
+let resendCooldownTimer = null;
+
+function startResendCooldown(seconds) {
+  window.clearInterval(resendCooldownTimer);
+  let remaining = Math.max(1, seconds);
+  sendOtpButton.disabled = true;
+  otpStatus.className = 'small mt-2 text-warning-emphasis';
+  otpStatus.textContent = `Please wait ${remaining} seconds before requesting another code.`;
+  resendCooldownTimer = window.setInterval(() => {
+    remaining -= 1;
+    if (remaining <= 0) {
+      window.clearInterval(resendCooldownTimer);
+      resendCooldownTimer = null;
+      sendOtpButton.disabled = false;
+      otpStatus.textContent = 'You can request another verification code now.';
+      return;
+    }
+    otpStatus.textContent = `Please wait ${remaining} seconds before requesting another code.`;
+  }, 1000);
+}
 
 async function submitOtpRequest(url, payload) {
   const response = await fetch(url, {
@@ -230,12 +251,17 @@ async function submitOtpRequest(url, payload) {
     body: JSON.stringify(payload)
   });
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error || 'The request could not be completed.');
+  if (!response.ok) {
+    const error = new Error(result.error || 'The request could not be completed.');
+    error.retryAfter = Number(response.headers.get('Retry-After')) || 0;
+    throw error;
+  }
   return result;
 }
 
-document.getElementById('send-registration-otp').addEventListener('click', async function () {
+sendOtpButton.addEventListener('click', async function () {
   if (!registrationEmail.reportValidity()) return;
+  sendOtpButton.disabled = true;
   verifiedRegistrationEmail = null;
   otpStatus.className = 'small mt-2 text-muted';
   otpStatus.textContent = 'Sending verification code...';
@@ -248,6 +274,12 @@ document.getElementById('send-registration-otp').addEventListener('click', async
   } catch (error) {
     otpStatus.className = 'small mt-2 text-danger';
     otpStatus.textContent = error.message;
+    if (error.retryAfter > 0) {
+      startResendCooldown(error.retryAfter);
+      return;
+    }
+  } finally {
+    if (!resendCooldownTimer) sendOtpButton.disabled = false;
   }
 });
 

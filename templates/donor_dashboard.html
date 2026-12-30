@@ -26,6 +26,19 @@
     </div>
   </div>
 
+  {% if is_donor_of_month %}
+  <div class="alert alert-warning border-warning-subtle shadow-sm d-flex align-items-center gap-3 mb-4" role="status">
+    <div class="rounded-circle bg-white text-warning d-flex align-items-center justify-content-center"
+         style="width:52px;height:52px;">
+      <i class="bi bi-trophy-fill fs-3"></i>
+    </div>
+    <div>
+      <div class="fw-bold text-dark">You are the Donor of the Month for {{ donor_month_name }}!</div>
+      <div class="small text-muted">Thank you for making the greatest impact through completed donations this month.</div>
+    </div>
+  </div>
+  {% endif %}
+
   <!-- Metric Counters -->
   <div class="row g-3 mb-4">
     <div class="col-6 col-md-3">

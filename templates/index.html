@@ -122,6 +122,46 @@
   </div>
 </section>
 
+<!-- Donor of the Month -->
+<section class="py-5 bg-white">
+  <div class="container">
+    <div class="row justify-content-center">
+      <div class="col-lg-8">
+        <div class="app-card overflow-hidden border-0 shadow-lg">
+          <div class="row g-0 align-items-center">
+            <div class="col-md-4 text-center py-4 px-3"
+                 style="background: linear-gradient(135deg, #f59e0b, #fde68a);">
+              <div class="rounded-circle bg-white d-inline-flex align-items-center justify-content-center shadow-sm"
+                   style="width: 88px; height: 88px;">
+                <i class="bi bi-trophy-fill text-warning" style="font-size: 2.5rem;"></i>
+              </div>
+            </div>
+            <div class="col-md-8">
+              <div class="p-4 p-md-5">
+                <span class="badge bg-warning-subtle text-warning-emphasis mb-2">
+                  <i class="bi bi-award-fill me-1"></i> Donor of the Month
+                </span>
+                {% if donor_of_month %}
+                  <h3 class="fw-bold text-dark mb-1">{{ donor_of_month[0].full_name }}</h3>
+                  <p class="text-muted mb-2">{{ donor_month_name }}</p>
+                  <div class="fw-semibold text-success">
+                    {{ donor_of_month[1] }} completed donation{% if donor_of_month[1] != 1 %}s{% endif %}
+                  </div>
+                {% else %}
+                  <h3 class="fw-bold text-dark mb-1">Recognition is Coming Soon</h3>
+                  <p class="text-muted mb-0">
+                    Complete pickups this month to become our next {{ donor_month_name }} Donor of the Month.
+                  </p>
+                {% endif %}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
 <!-- Food waste prevention video -->
 <section class="home-video-section py-5 bg-light" aria-labelledby="food-video-title">
   <div class="container">
@@ -379,7 +419,7 @@
     <header class="chatbot-header">
       <div>
         <h2 id="chatbot-title">Share &amp; Reuse Help</h2>
-        <p>Type or speak a question about the website</p>
+        <p>Ask me anything about Share &amp; Reuse</p>
       </div>
       <button type="button" class="chatbot-close" id="chatbot-close" aria-label="Close help chat">
         <i class="bi bi-x-lg" aria-hidden="true"></i>
@@ -388,7 +428,7 @@
 
     <div class="chatbot-messages" id="chatbot-messages" role="log" aria-live="polite" aria-relevant="additions">
       <div class="chatbot-message chatbot-message-bot">
-        Hi! I can help with registration, login, donations, organizations, and pickups. Choose a question or type your own.
+        Hi! How can I help you? Ask me about Share &amp; Reuse in English or Kannada.
       </div>
       <div class="chatbot-quick-questions" aria-label="Common questions">
         <button type="button" data-question="How do I register?">How do I register?</button>
@@ -402,7 +442,12 @@
 
     <form class="chatbot-form" id="chatbot-form">
       <label class="visually-hidden" for="chatbot-input">Ask a question about Share &amp; Reuse</label>
-      <input type="text" id="chatbot-input" name="question" maxlength="240" placeholder="Type your question..." autocomplete="off" required>
+      <input type="text" id="chatbot-input" name="question" maxlength="240" placeholder="Type in English or Kannada..." autocomplete="off" required>
+      <label class="visually-hidden" for="chatbot-voice-language">Voice input language</label>
+      <select class="chatbot-voice-language" id="chatbot-voice-language" aria-label="Voice input language">
+        <option value="en-IN">EN</option>
+        <option value="kn-IN">ಕನ್ನಡ</option>
+      </select>
       <button type="button" class="chatbot-voice-button" id="chatbot-voice" aria-label="Ask using your voice" aria-pressed="false" title="Ask using your voice">
         <i class="bi bi-mic-fill" aria-hidden="true"></i>
       </button>

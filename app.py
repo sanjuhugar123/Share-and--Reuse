@@ -4,9 +4,11 @@ from sqlalchemy import and_, func
 from flask import Response
 import hashlib
 import hmac
+import math
 import os
 import ssl
 import random
+import secrets
 import smtplib
 import time
 from datetime import datetime, timedelta
@@ -22,6 +24,7 @@ import json
 import re
 import urllib.request
 import urllib.error
+from urllib.parse import urljoin, urlsplit
 
 from config import Config, LocalConfig
 from models import (
@@ -48,6 +51,33 @@ def infer_quantity_unit(title, category='food'):
         if re.search(pattern, title):
             return unit
     return 'pieces' if category == 'clothes' else 'kg'
+
+
+def get_donor_of_month():
+    """Return the most active completed donor for the current calendar month."""
+    now = datetime.utcnow()
+    month_start = datetime(now.year, now.month, 1)
+    if now.month == 12:
+        month_end = datetime(now.year + 1, 1, 1)
+    else:
+        month_end = datetime(now.year, now.month + 1, 1)
+
+    return (
+        db.session.query(
+            User,
+            func.count(Donation.id).label('donation_count')
+        )
+        .join(Donation, Donation.donor_id == User.id)
+        .filter(
+            Donation.status == 'completed',
+            Donation.completed_at.isnot(None),
+            Donation.completed_at >= month_start,
+            Donation.completed_at < month_end,
+        )
+        .group_by(User.id)
+        .order_by(func.count(Donation.id).desc(), User.full_name.asc())
+        .first()
+    )
 
 
 def provision_configured_admin(app):
@@ -91,20 +121,18 @@ def provision_configured_admin(app):
     db.session.commit()
 
 
+
 def send_registration_otp(app, email, otp):
     """
-    Send registration OTP using Gmail SMTP.
-    Supports STARTTLS on port 587 and SSL on port 465.
+    Send registration OTP using Brevo SMTP.
+    Uses STARTTLS on port 587.
     """
 
     smtp_host = app.config.get('SMTP_HOST')
     smtp_port = int(app.config.get('SMTP_PORT', 587))
     smtp_username = app.config.get('SMTP_USERNAME')
     smtp_password = app.config.get('SMTP_PASSWORD')
-    smtp_sender = (
-        app.config.get('SMTP_FROM')
-        or smtp_username
-    )
+    smtp_sender = app.config.get('SMTP_FROM') or smtp_username
 
     smtp_use_tls = app.config.get('SMTP_USE_TLS', True)
     smtp_use_ssl = app.config.get('SMTP_USE_SSL', False)
@@ -140,16 +168,12 @@ def send_registration_otp(app, email, otp):
 
     if not smtp_use_tls and not smtp_use_ssl:
         raise RuntimeError(
-            'Enable SMTP TLS or SSL for Gmail.'
+            'Enable SMTP TLS or SSL for Brevo.'
         )
 
     # Create OTP email
     message = EmailMessage()
-
-    message['Subject'] = (
-        'Your Share & Reuse verification code'
-    )
-
+    message['Subject'] = 'Your Share & Reuse verification code'
     message['From'] = smtp_sender
     message['To'] = email
 
@@ -164,10 +188,7 @@ def send_registration_otp(app, email, otp):
     context = ssl.create_default_context()
 
     try:
-
         if smtp_use_ssl:
-
-            # Port 465: Implicit SSL
             with smtplib.SMTP_SSL(
                 smtp_host,
                 smtp_port,
@@ -176,12 +197,7 @@ def send_registration_otp(app, email, otp):
             ) as server:
 
                 server.ehlo()
-
-                server.login(
-                    smtp_username,
-                    smtp_password
-                )
-
+                server.login(smtp_username, smtp_password)
                 server.send_message(
                     message,
                     from_addr=smtp_sender,
@@ -189,8 +205,6 @@ def send_registration_otp(app, email, otp):
                 )
 
         else:
-
-            # Port 587: STARTTLS
             with smtplib.SMTP(
                 smtp_host,
                 smtp_port,
@@ -198,15 +212,10 @@ def send_registration_otp(app, email, otp):
             ) as server:
 
                 server.ehlo()
-
                 server.starttls(context=context)
-
                 server.ehlo()
 
-                server.login(
-                    smtp_username,
-                    smtp_password
-                )
+                server.login(smtp_username, smtp_password)
 
                 server.send_message(
                     message,
@@ -215,37 +224,86 @@ def send_registration_otp(app, email, otp):
                 )
 
         app.logger.info(
-            'Registration OTP email successfully sent to %s',
+            'Registration OTP successfully sent to %s',
             email
         )
 
-    except smtplib.SMTPAuthenticationError:
+        return True
+
+    except (smtplib.SMTPException, OSError):
         app.logger.exception(
-            'Gmail SMTP authentication failed.'
+            'Brevo SMTP email delivery failed for %s',
+            email
         )
         raise
 
-    except smtplib.SMTPServerDisconnected as exc:
-        app.logger.exception(
-            'Registration SMTP server disconnected.'
-        )
-        return jsonify(
-            error=(
-                'Gmail SMTP connection was interrupted. '
-                'Check the terminal logs for the exact cause.'
-            )
-        ), 503
+def send_password_reset_otp(app, email, otp):
+    smtp_host = app.config.get('SMTP_HOST')
+    smtp_port = int(app.config.get('SMTP_PORT', 587))
+    smtp_username = app.config.get('SMTP_USERNAME')
+    smtp_password = app.config.get('SMTP_PASSWORD')
+    smtp_sender = app.config.get('SMTP_FROM') or smtp_username
+    smtp_use_tls = app.config.get('SMTP_USE_TLS', True)
+    smtp_use_ssl = app.config.get('SMTP_USE_SSL', False)
+    smtp_timeout = int(app.config.get('SMTP_TIMEOUT', 30))
 
+    if not all([smtp_host, smtp_username, smtp_password, smtp_sender]):
+        raise RuntimeError('SMTP configuration is incomplete.')
+    if smtp_use_tls and smtp_use_ssl:
+        raise RuntimeError('SMTP TLS and SSL cannot both be enabled.')
+    if smtp_use_tls and smtp_port != 587:
+        raise RuntimeError('STARTTLS requires SMTP port 587.')
+    if smtp_use_ssl and smtp_port != 465:
+        raise RuntimeError('SMTP SSL requires port 465.')
+    if not smtp_use_tls and not smtp_use_ssl:
+        raise RuntimeError('Enable SMTP TLS or SSL for email delivery.')
+
+    message = EmailMessage()
+    message['Subject'] = 'Your Share & Reuse password reset code'
+    message['From'] = smtp_sender
+    message['To'] = email
+    message.set_content(
+        'We received a request to reset your Share & Reuse password.\n\n'
+        f'Your 6-digit reset code is {otp}. It expires in 10 minutes.\n\n'
+        'If you did not request this change, you can ignore this email.'
+    )
+
+    context = ssl.create_default_context()
+    try:
+        if smtp_use_ssl:
+            with smtplib.SMTP_SSL(
+                smtp_host,
+                smtp_port,
+                timeout=smtp_timeout,
+                context=context
+            ) as server:
+                server.ehlo()
+                server.login(smtp_username, smtp_password)
+                server.send_message(
+                    message,
+                    from_addr=smtp_sender,
+                    to_addrs=[email]
+                )
+        else:
+            with smtplib.SMTP(
+                smtp_host,
+                smtp_port,
+                timeout=smtp_timeout
+            ) as server:
+                server.ehlo()
+                server.starttls(context=context)
+                server.ehlo()
+                server.login(smtp_username, smtp_password)
+                server.send_message(
+                    message,
+                    from_addr=smtp_sender,
+                    to_addrs=[email]
+                )
     except (OSError, smtplib.SMTPException) as exc:
-        app.logger.exception(
-            'Gmail SMTP email delivery failed.'
-        )
-        return jsonify(
-            error=(
-                'Gmail email delivery failed. '
-                'Check the terminal logs for details.'
-            )
-        ), 503
+        app.logger.exception('Password reset code delivery failed.')
+        raise RuntimeError('Password reset code delivery failed.') from exc
+
+    app.logger.info('Password reset code sent to %s', email)
 
 
 def create_app(config_class=Config):
@@ -276,9 +334,17 @@ def create_app(config_class=Config):
     def login_required(f):
         @wraps(f)
         def decorated_function(*args, **kwargs):
-            if 'user_id' not in session:
+            user_id = session.get('user_id')
+            if not user_id:
                 flash('Please log in to access this page.', 'warning')
                 return redirect(url_for('login', next=request.url))
+            user = db.session.get(User, user_id)
+            if not user or not user.is_active or (
+                user.role == 'admin' and not is_configured_admin(user)
+            ):
+                session.clear()
+                flash('Your session is no longer active. Please log in again.', 'warning')
+                return redirect(url_for('login'))
             return f(*args, **kwargs)
         return decorated_function
     def role_required(allowed_roles):
@@ -291,7 +357,7 @@ def create_app(config_class=Config):
 
                 user = User.query.get(session['user_id'])
 
-                if not user or user.role not in allowed_roles:
+                if not user or not user.is_active or user.role not in allowed_roles:
                     flash('Access denied.', 'danger')
                     return redirect(url_for('index'))
 
@@ -306,10 +372,9 @@ def create_app(config_class=Config):
         urgent_count = 0
         if 'user_id' in session:
             current_user = User.query.get(session['user_id'])
-            if (
-                current_user
-                and current_user.role == 'admin'
-                and not is_configured_admin(current_user)
+            if current_user and (
+                not current_user.is_active
+                or (current_user.role == 'admin' and not is_configured_admin(current_user))
             ):
                 session.clear()
                 current_user = None
@@ -330,6 +395,20 @@ def create_app(config_class=Config):
         return '.' in filename and \
                filename.rsplit('.', 1)[1].lower() in app.config['ALLOWED_EXTENSIONS']
 
+    def valid_image_file(file, filename):
+        extension = filename.rsplit('.', 1)[1].lower()
+        header = file.stream.read(12)
+        file.stream.seek(0)
+        if extension in {'jpg', 'jpeg'}:
+            return header.startswith(b'\xff\xd8\xff')
+        if extension == 'png':
+            return header.startswith(b'\x89PNG\r\n\x1a\n')
+        if extension == 'gif':
+            return header.startswith((b'GIF87a', b'GIF89a'))
+        if extension == 'webp':
+            return header.startswith(b'RIFF') and header[8:12] == b'WEBP'
+        return False
+
     def reset_serializer():
         return URLSafeTimedSerializer(app.config['SECRET_KEY'], salt='password-reset')
 
@@ -337,70 +416,89 @@ def create_app(config_class=Config):
         secret = app.config['SECRET_KEY'].encode('utf-8')
         return hmac.new(secret, f'{email}:{otp}'.encode('utf-8'), hashlib.sha256).hexdigest()
 
+    def password_reset_otp_digest(email, otp):
+        secret = app.config['SECRET_KEY'].encode('utf-8')
+        value = f'password-reset:{email}:{otp}'.encode('utf-8')
+        return hmac.new(secret, value, hashlib.sha256).hexdigest()
+
+    def clear_password_reset_state():
+        for key in (
+            'password_reset_email',
+            'password_reset_otp_hash',
+            'password_reset_otp_expires_at',
+            'password_reset_otp_attempts',
+            'password_reset_otp_last_sent_at',
+        ):
+            session.pop(key, None)
+
     @app.route('/register/send-otp', methods=['POST'])
+    
     def send_registration_code():
         data = request.get_json(silent=True) or {}
         email_value = data.get('email', '') if isinstance(data, dict) else ''
+
         if not isinstance(email_value, str):
             return jsonify(error='Enter a valid email address.'), 400
+
         email = email_value.strip().lower()
+
         if not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', email):
             return jsonify(error='Enter a valid email address.'), 400
+
         if User.query.filter(db.func.lower(User.email) == email).first():
-            return jsonify(error='An account with this email already exists. Please log in.'), 409
+            return jsonify(
+                error='An account with this email already exists. Please log in.'
+            ), 409
 
         now = int(time.time())
         last_sent_at = session.get('registration_otp_last_sent_at', 0)
+
         if now - last_sent_at < 60:
-            return jsonify(error='Please wait a minute before requesting another code.'), 429
+            return jsonify(
+                error='Please wait a minute before requesting another code.'
+            ), 429
 
         otp = f'{random.SystemRandom().randint(0, 999999):06d}'
+
         try:
             send_registration_otp(app, email, otp)
+
         except RuntimeError as exc:
-            app.logger.warning(
-                'Registration email delivery is not configured: %s', exc
-            )
+            app.logger.exception('Brevo SMTP configuration error')
             return jsonify(
-                error='Email OTP is not configured. Add your SMTP settings to the project .env file and restart the app.'
+                error='Email OTP is not configured correctly. Check your Brevo SMTP settings.'
             ), 503
-        except smtplib.SMTPAuthenticationError as exc:
-            app.logger.warning(
-                'Registration SMTP authentication was rejected: %s', exc
-            )
+
+        except smtplib.SMTPAuthenticationError:
+            app.logger.exception('Brevo SMTP authentication failed')
             return jsonify(
-                error='The email provider rejected the SMTP login. For Gmail, enable 2-Step Verification and use a current Google App Password (not your normal account password). Update SMTP_PASSWORD and restart the app.'
+                error='Brevo rejected the SMTP login. Check your SMTP username and SMTP key.'
             ), 503
-        except smtplib.SMTPRecipientsRefused as exc:
-            app.logger.warning(
-                'Registration email recipient was rejected: %s', exc
-            )
+
+        except smtplib.SMTPRecipientsRefused:
+            app.logger.exception('Brevo rejected the recipient email')
             return jsonify(
-                error='The email provider rejected the recipient address. Check the address and the sending account’s mail restrictions.'
+                error='The email provider rejected the recipient address. Please check the email address.'
             ), 503
-        except smtplib.SMTPServerDisconnected as exc:
-            app.logger.warning(
-                'Registration email server disconnected: %s', exc
-            )
+
+        except (OSError, smtplib.SMTPException):
+            app.logger.exception('Brevo OTP email delivery failed')
             return jsonify(
-                error='The email server closed the connection during sign-in or delivery. Check SMTP_USERNAME and SMTP_PASSWORD; for Gmail, create a new App Password and restart the app.'
-            ), 503
-        except (OSError, smtplib.SMTPException) as exc:
-            app.logger.warning(
-                'Registration verification email could not be sent: %s', exc
-            )
-            return jsonify(
-                error='The email provider rejected or could not deliver the message. Check SMTP settings and app password, then try again.'
+                error='Could not send the verification email. Please check your SMTP settings and try again.'
             ), 503
 
         session.pop('verified_registration_email', None)
         session.pop('registration_email_verified_until', None)
+
         session['registration_otp_email'] = email
         session['registration_otp_hash'] = registration_otp_digest(email, otp)
         session['registration_otp_expires_at'] = now + 600
         session['registration_otp_attempts'] = 0
         session['registration_otp_last_sent_at'] = now
-        return jsonify(message='A verification code has been sent to your email.')
+
+        return jsonify(
+            message='A verification code has been sent to your email.'
+        )
 
     @app.route('/register/verify-otp', methods=['POST'])
     def verify_registration_code():
@@ -442,19 +540,111 @@ def create_app(config_class=Config):
     def forgot_password():
         if request.method == 'POST':
             email = request.form.get('email', '').strip().lower()
+            now = int(time.time())
+            if (
+                session.get('password_reset_email') == email
+                and now - session.get('password_reset_otp_last_sent_at', 0) < 60
+            ):
+                flash(
+                    'If an account exists for that email, a reset code was sent '
+                    'or was recently sent. Check your inbox and spam folder.',
+                    'info'
+                )
+                return redirect(url_for('forgot_password'))
+
+            clear_password_reset_state()
             user = User.query.filter(db.func.lower(User.email) == email).first()
             if user:
-                token = reset_serializer().dumps(user.email)
-                reset_url = url_for('reset_password', token=token, _external=True)
-                # Local demo flow: show a signed, expiring link. Configure SMTP to email this in production.
-                session['password_reset_url'] = reset_url
-            flash('If an account exists for that email, a reset link has been created.', 'info')
+                otp = f'{secrets.randbelow(1_000_000):06d}'
+                try:
+                    send_password_reset_otp(app, user.email, otp)
+                except RuntimeError as exc:
+                    app.logger.warning(
+                        'Could not send a password reset code: %s',
+                        exc
+                    )
+                    flash(
+                        'We could not send a password reset code right now. '
+                        'Please try again later.',
+                        'danger'
+                    )
+                else:
+                    session['password_reset_email'] = user.email
+                    session['password_reset_otp_hash'] = password_reset_otp_digest(
+                        user.email,
+                        otp
+                    )
+                    session['password_reset_otp_expires_at'] = now + 600
+                    session['password_reset_otp_attempts'] = 0
+                    session['password_reset_otp_last_sent_at'] = now
+                    flash(
+                        'If an account exists for that email, a reset code has been sent. '
+                        'Check your inbox and spam folder. The code expires in 10 minutes.',
+                        'info'
+                    )
+            else:
+                flash(
+                    'If an account exists for that email, a reset code has been sent. '
+                    'Check your inbox and spam folder. The code expires in 10 minutes.',
+                    'info'
+                )
             return redirect(url_for('forgot_password'))
-        reset_url = session.pop('password_reset_url', None)
-        return render_template('forgot_password.html', reset_url=reset_url)
+        return render_template('forgot_password.html')
+
+    @app.route('/reset-password', methods=['GET', 'POST'])
+    def reset_password():
+        email = session.get('password_reset_email')
+        expected_hash = session.get('password_reset_otp_hash', '')
+        if not email or not expected_hash:
+            flash('Request a password reset code first.', 'warning')
+            return redirect(url_for('forgot_password'))
+
+        if int(time.time()) >= session.get('password_reset_otp_expires_at', 0):
+            clear_password_reset_state()
+            flash('That reset code has expired. Request a new one.', 'warning')
+            return redirect(url_for('forgot_password'))
+
+        if request.method == 'POST':
+            password = request.form.get('password', '')
+            confirm = request.form.get('confirm_password', '')
+            if len(password) < 8:
+                flash('Choose a password with at least 8 characters.', 'danger')
+                return redirect(url_for('forgot_password'))
+            if password != confirm:
+                flash('Passwords do not match.', 'danger')
+                return redirect(url_for('forgot_password'))
+
+            attempts = session.get('password_reset_otp_attempts', 0)
+            if attempts >= 5:
+                clear_password_reset_state()
+                flash('Too many incorrect codes. Request a new reset code.', 'danger')
+                return redirect(url_for('forgot_password'))
+
+            otp = request.form.get('otp', '').strip()
+            session['password_reset_otp_attempts'] = attempts + 1
+            if not re.fullmatch(r'\d{6}', otp) or not hmac.compare_digest(
+                expected_hash,
+                password_reset_otp_digest(email, otp)
+            ):
+                flash('That reset code is incorrect.', 'danger')
+                return redirect(url_for('forgot_password'))
+
+            user = User.query.filter(db.func.lower(User.email) == email.lower()).first()
+            if not user:
+                clear_password_reset_state()
+                flash('Account not found. Request a new reset code.', 'warning')
+                return redirect(url_for('forgot_password'))
+
+            user.set_password(password)
+            db.session.commit()
+            clear_password_reset_state()
+            flash('Password updated. You can now sign in.', 'success')
+            return redirect(url_for('login'))
+
+        return render_template('reset_password.html', otp_required=True)
 
     @app.route('/reset-password/<token>', methods=['GET', 'POST'])
-    def reset_password(token):
+    def reset_password_link(token):
         try:
             email = reset_serializer().loads(token, max_age=1800)
         except SignatureExpired:
@@ -479,7 +669,7 @@ def create_app(config_class=Config):
                 db.session.commit()
                 flash('Password updated. You can now sign in.', 'success')
                 return redirect(url_for('login'))
-        return render_template('reset_password.html')
+        return render_template('reset_password.html', otp_required=False)
 
     @app.route('/api/classify-food', methods=['POST'])
     @login_required
@@ -517,6 +707,10 @@ def create_app(config_class=Config):
     # PUBLIC ROUTES
     # ==========================================
 
+    @app.route('/uploads/<path:filename>')
+    def uploaded_image(filename):
+        return send_from_directory(app.config['UPLOAD_FOLDER'], filename)
+
     @app.route('/')
     def index():
         # Impact counters
@@ -534,6 +728,8 @@ def create_app(config_class=Config):
         recent_donations = Donation.query.filter_by(status='available').order_by(
             Donation.created_at.desc()
         ).limit(6).all()
+        donor_of_month = get_donor_of_month()
+        now = datetime.utcnow()
 
         return render_template(
             'index.html',
@@ -542,7 +738,9 @@ def create_app(config_class=Config):
             total_food_kg=round(total_food_kg, 1),
             total_clothes_pcs=int(total_clothes_pcs),
             verified_orgs_count=verified_orgs_count,
-            recent_donations=recent_donations
+            recent_donations=recent_donations,
+            donor_of_month=donor_of_month,
+            donor_month_name=now.strftime('%B %Y')
         )
 
     @app.route('/login', methods=['GET', 'POST'])
@@ -574,6 +772,7 @@ def create_app(config_class=Config):
                     flash('Your account has been deactivated. Please contact support.', 'danger')
                     return redirect(url_for('login'))
 
+                session.clear()
                 session['user_id'] = user.id
                 session['user_role'] = user.role
                 session['user_name'] = user.full_name
@@ -582,7 +781,15 @@ def create_app(config_class=Config):
                 # Redirect based on role
                 next_page = request.args.get('next')
                 if next_page:
-                    return redirect(next_page)
+                    requested_url = urlsplit(urljoin(request.host_url, next_page))
+                    local_url = urlsplit(request.host_url)
+                    if (
+                        requested_url.scheme in {'http', 'https'}
+                        and requested_url.netloc == local_url.netloc
+                        and not next_page.startswith('//')
+                        and '\\' not in next_page
+                    ):
+                        return redirect(requested_url.geturl())
                 if user.role == 'donor':
                     return redirect(url_for('donor_dashboard'))
                 elif user.role == 'organization':
@@ -605,18 +812,34 @@ def create_app(config_class=Config):
                 )
                 return redirect(url_for('register'))
 
-            email = request.form.get('email', '').strip().lower()
-            password = request.form.get('password', '')
-            full_name = request.form.get('full_name', '').strip()
-            phone = request.form.get('phone', '').strip()
-            address = request.form.get('address', '').strip()
-            city = request.form.get('city', 'Bagalkote').strip()
-            
+            email = (request.form.get('email') or '').strip().lower()
+            password = request.form.get('password') or ''
+            full_name = (request.form.get('full_name') or '').strip()
+            phone = (request.form.get('phone') or '').strip()
+            address = (request.form.get('address') or '').strip()
+            city = (request.form.get('city') or 'Bagalkote').strip()
+            if (
+                not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', email)
+                or not full_name
+                or len(full_name) > 120
+                or len(phone) < 7
+                or len(phone) > 20
+                or not address
+                or not city
+                or len(password) < 8
+            ):
+                flash('Enter valid account details and choose a password with at least 8 characters.', 'danger')
+                return redirect(url_for('register'))
+
             try:
                 lat = float(request.form.get('latitude', 16.1853))
                 lon = float(request.form.get('longitude', 75.6968))
-            except ValueError:
-                lat, lon = 16.1853, 75.6968
+            except (TypeError, ValueError):
+                flash('Enter valid latitude and longitude values.', 'danger')
+                return redirect(url_for('register'))
+            if not math.isfinite(lat) or not math.isfinite(lon) or not (-90 <= lat <= 90) or not (-180 <= lon <= 180):
+                flash('Latitude must be between -90 and 90 and longitude between -180 and 180.', 'danger')
+                return redirect(url_for('register'))
 
             if User.query.filter(db.func.lower(User.email) == email).first():
                 flash('An account with this email already exists. Please log in.', 'warning')
@@ -643,7 +866,11 @@ def create_app(config_class=Config):
             user.set_password(password)
 
             if role == 'donor':
-                user.donor_type = request.form.get('donor_type', 'person')
+                donor_type = request.form.get('donor_type', 'person')
+                if donor_type not in {'hotel', 'function_hall', 'college', 'person', 'company'}:
+                    flash('Choose a valid donor category.', 'danger')
+                    return redirect(url_for('register'))
+                user.donor_type = donor_type
                 db.session.add(user)
                 db.session.commit()
                 session.pop('verified_registration_email', None)
@@ -655,14 +882,18 @@ def create_app(config_class=Config):
                 db.session.add(user)
                 db.session.flush()
 
-                org_name = request.form.get('org_name', full_name).strip()
+                org_name = (request.form.get('org_name') or full_name).strip()
                 org_type = request.form.get('org_type', 'ngo')
-                registration_no = request.form.get('registration_no', '').strip()
-                description = request.form.get('description', '').strip()
+                registration_no = (request.form.get('registration_no') or '').strip()
+                description = (request.form.get('description') or '').strip()
                 accepts_food = 'accepts_food' in request.form
                 accepts_clothes = 'accepts_clothes' in request.form
                 accepts_damaged_clothes = 'accepts_damaged_clothes' in request.form
-                capacity_note = request.form.get('capacity_note', '').strip()
+                capacity_note = (request.form.get('capacity_note') or '').strip()
+                if not org_name or org_type not in {'orphanage', 'old_age_home', 'food_bank', 'recycler', 'ngo'}:
+                    db.session.rollback()
+                    flash('Enter a valid organization name and classification.', 'danger')
+                    return redirect(url_for('register'))
 
                 org = Organization(
                     user_id=user.id,
@@ -708,6 +939,10 @@ def create_app(config_class=Config):
         total_clothes_pcs = sum(d.quantity for d in donations if d.category == 'clothes' and d.status == 'completed')
         active_count = sum(1 for d in donations if d.status in ['available', 'requested', 'accepted', 'in_transit'])
         completed_count = sum(1 for d in donations if d.status == 'completed')
+        monthly_winner = get_donor_of_month()
+        is_donor_of_month = bool(
+            monthly_winner and monthly_winner[0].id == user.id
+        )
 
         return render_template(
             'donor_dashboard.html',
@@ -715,7 +950,9 @@ def create_app(config_class=Config):
             total_food_kg=round(total_food_kg, 1),
             total_clothes_pcs=int(total_clothes_pcs),
             active_count=active_count,
-            completed_count=completed_count
+            completed_count=completed_count,
+            is_donor_of_month=is_donor_of_month,
+            donor_month_name=datetime.utcnow().strftime('%B %Y')
         )
 
     @app.route('/donor/create-donation', methods=['GET', 'POST'])
@@ -726,28 +963,109 @@ def create_app(config_class=Config):
 
         if request.method == 'POST':
             category = request.form.get('category', 'food')
-            title = request.form.get('title', '').strip()
-            description = request.form.get('description', '').strip()
-            quantity = float(request.form.get('quantity', 1.0))
+            title = (request.form.get('title') or '').strip()
+            description = (request.form.get('description') or '').strip()
+            if category not in {'food', 'clothes'}:
+                flash('Choose food or clothes as the donation category.', 'danger')
+                return redirect(url_for('create_donation'))
+            if not title or len(title) > 150 or not description:
+                flash('Enter a donation title and description (title must be 150 characters or fewer).', 'danger')
+                return redirect(url_for('create_donation'))
+            try:
+                quantity = float(request.form.get('quantity', 1.0))
+            except (TypeError, ValueError):
+                quantity = 0
+            if not math.isfinite(quantity) or quantity <= 0:
+                flash('Enter a valid quantity greater than zero.', 'danger')
+                return redirect(url_for('create_donation'))
             quantity_unit = infer_quantity_unit(title, category)
-            pickup_address = request.form.get('pickup_address', user.address).strip()
-            city = request.form.get('city', user.city).strip()
-            
+            pickup_address = (request.form.get('pickup_address') or user.address or '').strip()
+            city = (request.form.get('city') or user.city or '').strip()
+            if not pickup_address or not city:
+                flash('Enter a pickup address and city.', 'danger')
+                return redirect(url_for('create_donation'))
+
             try:
                 lat = float(request.form.get('latitude', user.latitude or 16.1853))
                 lon = float(request.form.get('longitude', user.longitude or 75.6968))
-            except ValueError:
-                lat, lon = 16.1853, 75.6968
+            except (TypeError, ValueError):
+                flash('Enter valid pickup coordinates.', 'danger')
+                return redirect(url_for('create_donation'))
+            if not math.isfinite(lat) or not math.isfinite(lon) or not (-90 <= lat <= 90) or not (-180 <= lon <= 180):
+                flash('Pickup coordinates are outside the valid latitude or longitude range.', 'danger')
+                return redirect(url_for('create_donation'))
+
+            food_type = None
+            storage_condition = None
+            allergen_info = ''
+            prep_time = None
+            expiry_deadline = None
+            clothes_type = None
+            condition = None
+            target_age_group = None
+            clean_washed = False
+            if category == 'food':
+                food_type = request.form.get('food_type', 'cooked')
+                storage_condition = request.form.get('storage_condition', 'ambient')
+                if food_type not in {'cooked', 'packaged', 'bakery', 'raw_produce'}:
+                    flash('Choose a valid food type.', 'danger')
+                    return redirect(url_for('create_donation'))
+                if storage_condition not in {'hot', 'ambient', 'refrigerated', 'frozen'}:
+                    flash('Choose a valid storage condition.', 'danger')
+                    return redirect(url_for('create_donation'))
+                allergen_info = request.form.get('allergen_info', '').strip()
+                try:
+                    prep_str = request.form.get('preparation_time', '').strip()
+                    expiry_str = request.form.get('expiry_deadline', '').strip()
+                    now = datetime.utcnow()
+                    prep_time = datetime.fromisoformat(prep_str) if prep_str else now
+                    if expiry_str:
+                        expiry_deadline = datetime.fromisoformat(expiry_str)
+                    else:
+                        default_hours = 4 if food_type == 'cooked' else 24
+                        expiry_deadline = now + timedelta(hours=default_hours)
+                except ValueError:
+                    flash('Enter valid food preparation and pickup deadline times.', 'danger')
+                    return redirect(url_for('create_donation'))
+                if expiry_deadline <= now or prep_time > now or prep_time > expiry_deadline:
+                    flash('Food preparation must be in the past and its pickup deadline must be in the future.', 'danger')
+                    return redirect(url_for('create_donation'))
+            else:
+                clothes_type = request.form.get('clothes_type', 'mixed')
+                condition = request.form.get('condition', 'reusable')
+                target_age_group = request.form.get('target_age_group', 'all')
+                if clothes_type not in {'mixed', 'kids', 'winterwear', 'men', 'women'}:
+                    flash('Choose a valid clothing classification.', 'danger')
+                    return redirect(url_for('create_donation'))
+                if condition not in {'reusable', 'damaged_recycling'}:
+                    flash('Choose a valid clothing condition.', 'danger')
+                    return redirect(url_for('create_donation'))
+                if target_age_group not in {'all', 'children', 'adults', 'elderly'}:
+                    flash('Choose a valid target demographic.', 'danger')
+                    return redirect(url_for('create_donation'))
+                clean_washed = 'clean_washed' in request.form
 
             # Handle image upload
             image_url = None
-            if 'image' in request.files:
-                file = request.files['image']
-                if file and file.filename != '' and allowed_file(file.filename):
-                    filename = secure_filename(f"don_{int(datetime.utcnow().timestamp())}_{file.filename}")
-                    file_path = os.path.join(app.config['UPLOAD_FOLDER'], filename)
-                    file.save(file_path)
-                    image_url = f"/static/uploads/{filename}"
+            file = request.files.get('image')
+            has_image = bool(file and file.filename)
+            if category == 'food' and not has_image:
+                flash('A photo is required for food donations.', 'danger')
+                return redirect(url_for('create_donation'))
+            if has_image and (
+                not allowed_file(file.filename)
+                or not valid_image_file(file, file.filename)
+            ):
+                flash('Image is not uploaded. Choose a valid image file.', 'danger')
+                return redirect(url_for('create_donation'))
+            if has_image:
+                safe_name = secure_filename(file.filename)
+                filename = secure_filename(
+                    f"don_{int(datetime.utcnow().timestamp())}_{secrets.token_hex(4)}_{safe_name}"
+                )
+                file_path = os.path.join(app.config['UPLOAD_FOLDER'], filename)
+                file.save(file_path)
+                image_url = url_for('uploaded_image', filename=filename)
 
             # Default fallback images if none uploaded
             if not image_url:
@@ -779,21 +1097,6 @@ def create_app(config_class=Config):
 
             # Process Food Specifics
             if category == 'food':
-                food_type = request.form.get('food_type', 'cooked')
-                storage_condition = request.form.get('storage_condition', 'ambient')
-                allergen_info = request.form.get('allergen_info', '').strip()
-                
-                prep_str = request.form.get('preparation_time')
-                expiry_str = request.form.get('expiry_deadline')
-                
-                prep_time = datetime.fromisoformat(prep_str) if prep_str else datetime.utcnow()
-                if expiry_str:
-                    expiry_deadline = datetime.fromisoformat(expiry_str)
-                else:
-                    # Default: 4 hours from now for cooked food, 24 hours for others
-                    default_hours = 4 if food_type == 'cooked' else 24
-                    expiry_deadline = datetime.utcnow() + timedelta(hours=default_hours)
-
                 # Flag as urgent if deadline is within 4 hours
                 hours_left = (expiry_deadline - datetime.utcnow()).total_seconds() / 3600.0
                 is_urgent = hours_left <= 4.0
@@ -811,11 +1114,6 @@ def create_app(config_class=Config):
 
             # Process Clothes Specifics
             elif category == 'clothes':
-                clothes_type = request.form.get('clothes_type', 'mixed')
-                condition = request.form.get('condition', 'reusable')
-                target_age_group = request.form.get('target_age_group', 'all')
-                clean_washed = 'clean_washed' in request.form
-
                 clothes_detail = ClothesDetail(
                     donation_id=donation.id,
                     clothes_type=clothes_type,
@@ -1009,7 +1307,20 @@ def create_app(config_class=Config):
             flash('Unauthorized action.', 'danger')
             return redirect(url_for('donor_dashboard'))
 
+        is_admin = is_configured_admin(user)
+        if donation.status in {'completed', 'cancelled'} or (
+            not is_admin and donation.status not in {'available', 'requested'}
+        ):
+            flash('This donation can no longer be cancelled from the donor dashboard.', 'warning')
+            return redirect(url_for('donor_dashboard'))
+
         donation.status = 'cancelled'
+        DonationRequest.query.filter_by(
+            donation_id=donation.id,
+            status='pending'
+        ).update({DonationRequest.status: 'unavailable'}, synchronize_session=False)
+        if is_admin and donation.assignment:
+            donation.assignment.status = 'cancelled'
         db.session.commit()
         flash('Donation has been cancelled.', 'info')
         return redirect(url_for('donor_dashboard'))
@@ -1230,6 +1541,16 @@ def create_app(config_class=Config):
     @app.route('/donation/<int:donation_id>')
     def donation_detail(donation_id):
         donation = Donation.query.get_or_404(donation_id)
+        viewer = db.session.get(User, session.get('user_id')) if session.get('user_id') else None
+        assigned_org = donation.assignment.organization if donation.assignment else None
+        can_view_pickup_location = bool(
+            viewer
+            and (
+                viewer.id == donation.donor_id
+                or is_configured_admin(viewer)
+                or (assigned_org and assigned_org.user_id == viewer.id)
+            )
+        )
         matches = find_matching_organizations(
             donation
         ) if donation.status == 'available' else []
@@ -1237,7 +1558,8 @@ def create_app(config_class=Config):
         return render_template(
             'donation_detail.html',
             donation=donation,
-            matches=matches
+            matches=matches,
+            can_view_pickup_location=can_view_pickup_location
         )
 
     @app.route('/history')
@@ -1274,6 +1596,19 @@ def create_app(config_class=Config):
     @login_required
     def certificate(donation_id):
         donation = Donation.query.get_or_404(donation_id)
+        user = db.session.get(User, session['user_id'])
+        assigned_org = donation.assignment.organization if donation.assignment else None
+        is_authorized = bool(
+            user
+            and (
+                user.id == donation.donor_id
+                or is_configured_admin(user)
+                or (assigned_org and assigned_org.user_id == user.id)
+            )
+        )
+        if not is_authorized:
+            flash('This certificate is only available to the donor and assigned organization.', 'danger')
+            return redirect(url_for('donation_history'))
 
         if donation.status != 'completed':
             flash(
@@ -1440,36 +1775,11 @@ def create_app(config_class=Config):
         ).count()
 
         # ---------------- DONOR OF THE MONTH ----------------
-
         current_month = datetime.utcnow().month
         current_year = datetime.utcnow().year
-
-        monthly_donations = (
-            db.session.query(
-                User,
-                func.count(Donation.id).label('donation_count')
-            )
-            .join(Donation, Donation.donor_id == User.id)
-            .filter(
-                Donation.status == 'completed',
-                Donation.completed_at.isnot(None),
-                func.extract(
-                    'month', Donation.completed_at
-                ) == current_month,
-                func.extract(
-                    'year', Donation.completed_at
-                ) == current_year
-            )
-            .group_by(User.id)
-            .order_by(func.count(Donation.id).desc())
-            .all()
-        )
-
-        donor_of_month = (
-            monthly_donations[0]
-            if monthly_donations
-            else None
-        )
+        now = datetime.utcnow()
+        donor_of_month = get_donor_of_month()
+        donor_month_name = now.strftime('%B %Y')
 
         # ---------------- TOP DONORS ----------------
 
@@ -1542,6 +1852,7 @@ def create_app(config_class=Config):
             dismissed_reports_count=dismissed_reports_count,
 
             donor_of_month=donor_of_month,
+            donor_month_name=donor_month_name,
             top_donors=top_donors,
             monthly_stats=monthly_stats
         )
@@ -2109,7 +2420,12 @@ def create_app(config_class=Config):
     # ==========================================
 
     @app.route('/api/donations/locations')
+    @login_required
+    @role_required(['organization'])
     def api_donation_locations():
+        org = Organization.query.filter_by(user_id=session['user_id']).first_or_404()
+        if not org.is_verified:
+            return jsonify(error='Your organization must be verified to view pickup locations.'), 403
 
         donations = Donation.query.filter_by(
             status='available'
@@ -2153,7 +2469,7 @@ app = create_app(LocalConfig if __name__ == '__main__' else Config)
 
 if __name__ == "__main__":
     app.run(  
-        debug=True,
+        debug=app.config.get('DEBUG', False),
         use_reloader=False,
         host='0.0.0.0',
         port=5000

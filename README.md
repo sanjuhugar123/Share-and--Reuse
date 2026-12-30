@@ -50,7 +50,7 @@ unique password of at least 12 characters; the app rejects unconfigured admin ac
 ## 🛠️ Technology Stack
 
 - **Backend**: Python 3.13, Flask 3.1, Flask-SQLAlchemy, Werkzeug
-- **Database**: SQLite (default, zero configuration) or MySQL 8.0 (scripts provided)
+- **Database**: SQLite by default or PostgreSQL through `DATABASE_URL`
 - **Frontend**: HTML5, CSS3, JavaScript (ES6+), Bootstrap 5.3, Bootstrap Icons
 - **Mapping & Geolocation**: Leaflet.js, OpenStreetMap
 - **Data Analytics**: Chart.js
@@ -63,7 +63,7 @@ unique password of at least 12 characters; the app rejects unconfigured admin ac
 Open PowerShell inside the project directory:
 ```powershell
 # Navigate to project folder
-cd C:\Users\SANJU\.gemini\antigravity\scratch\share_and_reuse
+cd "C:\Users\SANJU\OneDrive\Desktop\Mini project"
 
 # Activate virtual environment
 .\venv\Scripts\Activate.ps1
@@ -91,7 +91,7 @@ For local development, the app reads `DATABASE_URL` from the root `.env` file wh
 DATABASE_URL=postgresql://USER:PASSWORD@HOST/DBNAME?sslmode=require
 ```
 
-Registration OTP delivery is separate from Neon and requires SMTP. Add your provider settings to the same `.env` file:
+Registration and password reset codes use SMTP, separate from Neon. For local development, add your provider settings to the root `.env` file:
 
 ```dotenv
 SMTP_HOST=smtp.gmail.com
@@ -102,7 +102,9 @@ SMTP_FROM=yourgmail@gmail.com
 SMTP_USE_TLS=true
 ```
 
-Replace these example values with credentials from your SMTP provider. For Gmail, use a Google App Password, not your normal account password. The `.env` file is ignored by Git; keep credentials private. Restart `python app.py` after saving the file. The OTP expires after 10 minutes; resending is limited to once per minute.
+Replace these example values with credentials from your SMTP provider. For Gmail, use a Google App Password, not your normal account password. The `.env` file is ignored by Git; keep credentials private. Restart `python app.py` after saving the file. The code expires after 10 minutes; resending is limited to once per minute.
+
+For a hosted deployment, add the same `SMTP_*` values as environment variables in the hosting provider's project settings and redeploy. The local `.env` file is not uploaded with the app, so SMTP settings from it are not available on the hosted server. If delivery still fails, check the server logs for `Password reset code delivery failed` to see the SMTP provider's rejection reason.
 
 ### 4. Run Automated Test Suite
 ```powershell
@@ -111,20 +113,9 @@ python test_app.py
 
 ---
 
-## 🗄️ Switching to MySQL (Optional)
-The project works out of the box with SQLite. If you want to use MySQL Workbench or phpMyAdmin for college lab demonstration:
+## Database Configuration
 
-1. Import schema:
-   - Run `database/schema.sql` in MySQL Workbench or `mysql -u root -p < database/schema.sql`.
-   - Optionally import `database/seed_data.sql`.
-2. Open `config.py` and set:
-   ```python
-   USE_MYSQL = True
-   MYSQL_USER = 'root'
-   MYSQL_PASSWORD = 'your_mysql_password'
-   MYSQL_DB = 'share_and_reuse'
-   ```
-3. Restart `python app.py`.
+The app uses the local SQLite database by default. To use PostgreSQL, set `DATABASE_URL` in the root `.env` file or in the hosting provider's environment settings, then restart or redeploy the app. MySQL is not supported by the current runtime configuration.
 
 ---
 
@@ -133,7 +124,7 @@ The project works out of the box with SQLite. If you want to use MySQL Workbench
 ```
 share_and_reuse/
 ├── app.py                   # Main Flask application & route controllers
-├── config.py                # Database configuration (SQLite / MySQL)
+├── config.py                # Database configuration (SQLite / PostgreSQL)
 ├── models.py                # Database models (User, Org, Donation, Food, Clothes, etc.)
 ├── matching.py              # Haversine distance & Urgent-food recommendation engine
 ├── seed_data.py             # Realistic test data seeder (Bagalkote hotels, NGOs, recyclers)
@@ -150,7 +141,7 @@ share_and_reuse/
 └── templates/
     ├── base.html            # Responsive layout with role-based navigation & footer
     ├── index.html           # Landing page with impact counters & live listings
-    ├── login.html           # Login screen with 1-click test credential fill
+    ├── login.html           # Login screen
     ├── register.html        # Registration screen for Donors & Organizations
     ├── donor_dashboard.html # Donor dashboard with stats & active listings
     ├── create_donation.html # Donation form with dynamic food/clothes fields & map pin

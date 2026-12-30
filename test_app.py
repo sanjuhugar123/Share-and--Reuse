@@ -1,3 +1,5 @@
+from io import BytesIO
+
 from app import create_app
 from models import db, User, Organization, Donation, DonationAssignment
 
@@ -39,7 +41,14 @@ def test_workflow():
         'pickup_address': 'Station Road, Bagalkote',
         'city': 'Bagalkote',
         'latitude': '16.1820',
-        'longitude': '75.6940'
+        'longitude': '75.6940',
+        'image': (
+            BytesIO(bytes.fromhex(
+                '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489'
+                '0000000b49444154789c636000020000050001a5f645400000000049454e44ae426082'
+            )),
+            'donation.png',
+        ),
     }, follow_redirects=True)
     assert res.status_code == 200
     assert b"Matching Organizations" in res.data or b"Nearby" in res.data or b"Test Extra" in res.data
@@ -74,6 +83,13 @@ def test_workflow():
         assert assign is not None
         assign_id = assign.id
         correct_pin = d5.verification_pin
+
+    # Move the pickup to in-transit before completing it
+    res = client.post(f'/organization/update-pickup-status/{assign_id}', data={
+        'status': 'in_transit'
+    }, follow_redirects=True)
+    assert b"Status updated: Volunteer is out for pickup" in res.data
+    print("    -> Pickup moved to In Transit.")
 
     # Test wrong PIN
     res = client.post(f'/organization/update-pickup-status/{assign_id}', data={

@@ -121,9 +121,9 @@
               </div>
 
               <div class="col-12">
-                <label class="form-label small fw-semibold text-muted" for="donation-image">Upload Photo <span id="image-required-label">(Required for food)</span></label>
+                <label class="form-label small fw-semibold text-muted" for="donation-image">Choose Image <span id="image-required-label">(Required for food)</span></label>
                 <input type="file" class="form-control" name="image" id="donation-image" accept="image/*">
-                <small class="text-muted">For food donations, AI checks that the photo matches the donation title.</small>
+                <small class="text-muted">The image is checked against your donation title. A matching image can be selected from your device.</small>
                 <div id="food-ai-result" class="small mt-2" role="status" aria-live="polite"></div>
               </div>
             </div>
@@ -298,7 +298,7 @@
 {% block extra_scripts %}
 <script>
 let pickerMap, pickerMarker;
-let foodClassifierPromise;
+let imageClassifierPromise;
 
 document.addEventListener('DOMContentLoaded', function () {
   const titleInput = document.getElementById('donation-title');
@@ -330,107 +330,142 @@ document.addEventListener('DOMContentLoaded', function () {
   let classificationInProgress = false;
   let checkedImage = null;
   let checkedTitle = null;
-  let foodConfirmed = null;
+  let checkedCategory = null;
+  let imageConfirmed = null;
+  let titleCheckTimer = null;
 
-  async function classifyFoodImage() {
-    if (!document.getElementById('category-food').checked) {
-      resultBox.textContent = '';
-      return;
-    }
+  async function prepareImageForCheck(image) {
+    if (!window.createImageBitmap) return image;
+    const bitmap = await createImageBitmap(image);
+    const scale = Math.min(1, 512 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.82));
+    return blob || image;
+  }
+
+  async function classifyDonationImage() {
+    const category = document.getElementById('category-food').checked ? 'food' : 'clothes';
     const image = imageInput.files[0];
     const title = titleInput.value.trim();
     if (!image) {
       checkedImage = null;
       checkedTitle = null;
-      foodConfirmed = null;
-      resultBox.textContent = title ? 'Choose a food photo to check it against the title.' : '';
+      checkedCategory = null;
+      imageConfirmed = null;
+      resultBox.textContent = category === 'food' && title
+        ? 'Choose a food photo so AI can check whether it matches the donation title.'
+        : '';
       return;
     }
     if (!title) {
       resultBox.className = 'small mt-2 fw-semibold text-danger';
-      resultBox.textContent = 'Enter a food title before checking the photo.';
+      resultBox.textContent = 'Enter a donation title before checking whether the photo matches.';
       return;
     }
     if (classificationInProgress) return;
-    foodConfirmed = null;
+    imageConfirmed = null;
     classificationInProgress = true;
     resultBox.className = 'small mt-2 text-muted';
-    resultBox.textContent = 'Quick image check started. You can post without waiting.';
+    resultBox.textContent = 'Loading the image checker and checking your photo...';
     const checkStartedAt = Date.now();
     window.setTimeout(() => {
       if (classificationInProgress &&
           imageInput.files[0] === image &&
           titleInput.value.trim() === title &&
+          (document.getElementById('category-food').checked ? 'food' : 'clothes') === category &&
           Date.now() - checkStartedAt >= 12000) {
         resultBox.className = 'small mt-2 text-muted';
-        resultBox.textContent = 'Image check is taking longer in the background. You can post now.';
+        resultBox.textContent = 'Image check is taking longer. Please wait for it to finish before posting.';
       }
     }, 12000);
     try {
-      if (!foodClassifierPromise) {
-        foodClassifierPromise = import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1')
+      if (!imageClassifierPromise) {
+        imageClassifierPromise = import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1')
           .then(({ pipeline, env }) => {
             env.allowLocalModels = false;
-            return pipeline('zero-shot-image-classification', 'Xenova/clip-vit-base-patch32');
+            return pipeline(
+              'zero-shot-image-classification',
+              'Xenova/clip-vit-base-patch32',
+              {
+                progress_callback: (progress) => {
+                  if (imageInput.files[0] !== image) return;
+                  if (progress.status === 'progress') {
+                    const percent = Math.round(progress.progress || 0);
+                    resultBox.textContent = `Loading image checker: ${percent}%`;
+                  }
+                }
+              }
+            );
           });
       }
-      const classifier = await foodClassifierPromise;
-      const imageUrl = URL.createObjectURL(image);
+      const classifier = await imageClassifierPromise;
+      if (imageInput.files[0] !== image) return;
+      resultBox.textContent = 'Checking whether the image matches the donation title...';
+      const preparedImage = await prepareImageForCheck(image);
+      const imageUrl = URL.createObjectURL(preparedImage);
       let predictions;
       const itemName = title
         .replace(/\b\d+(?:\.\d+)?\b/g, ' ')
         .replace(/\b(kg|kgs|kilograms?|litres?|liters?|ml|servings?|pieces?|items?|boxes|bags|packets?)\b/gi, ' ')
         .replace(/\s+/g, ' ')
         .trim();
-      const itemLabel = `a clear photograph of ${itemName}, a specific food item`;
-      const otherFoodLabels = [
-        'a clear photograph of rice',
-        'a clear photograph of milk',
-        'a clear photograph of bread or roti',
-        'a clear photograph of chapati or naan',
-        'a clear photograph of dosa or idli',
-        'a clear photograph of dal or lentils',
-        'a clear photograph of vegetables',
-        'a clear photograph of fruit',
-        'a clear photograph of eggs',
-        'a clear photograph of chicken or meat',
-        'a clear photograph of fish',
-        'a clear photograph of juice or water',
-        'a clear photograph of pizza or sandwich',
-        'a clear photograph of cooked curry or biryani'
-      ].filter((label) => !label.toLowerCase().includes(itemName.toLowerCase()));
+      const itemLabel = `a photograph of ${itemName}`;
+      const categoryLabel = category === 'food'
+        ? 'food, meals, fruit, vegetables, bread, or groceries'
+        : 'clothing, garments, shoes, or fabric';
+      const otherCategoryLabel = category === 'food'
+        ? 'clothing, shoes, or fabric'
+        : 'food, meals, fruit, or groceries';
+      const candidateLabels = [
+        itemLabel,
+        `a photograph of ${categoryLabel}`,
+        `a photograph of ${otherCategoryLabel}`,
+        'an unrelated object, screenshot, document, or illustration'
+      ];
       try {
-        predictions = await classifier(imageUrl, [
-          itemLabel,
-          ...otherFoodLabels,
-          'a photograph of clothing, shoes, or fabric',
-          'a photograph of a poster, sign, or document',
-          'a photograph of an unrelated non-food object'
-        ]);
+        predictions = await classifier(imageUrl, candidateLabels);
       } finally {
         URL.revokeObjectURL(imageUrl);
       }
-      if (imageInput.files[0] !== image || titleInput.value.trim() !== title) return;
-      const best = predictions[0];
-      const nextBest = predictions[1];
-      const isMatch = best.label === itemLabel && best.score >= 0.30 && best.score - nextBest.score >= 0.08;
+      const currentCategory = document.getElementById('category-food').checked ? 'food' : 'clothes';
+      if (imageInput.files[0] !== image || titleInput.value.trim() !== title || currentCategory !== category) return;
+      if (!Array.isArray(predictions) || predictions.length === 0) {
+        throw new Error('The image classifier returned no predictions.');
+      }
+      const bestPrediction = predictions
+        .slice()
+        .sort((first, second) => second.score - first.score)[0];
+      const isMatch = Boolean(
+        bestPrediction &&
+        bestPrediction.label === itemLabel &&
+        bestPrediction.score >= 0.25
+      );
       checkedImage = image;
       checkedTitle = title;
-      foodConfirmed = isMatch;
+      checkedCategory = category;
+      imageConfirmed = isMatch;
       resultBox.className = `small mt-2 fw-semibold ${isMatch ? 'text-success' : 'text-danger'}`;
       resultBox.textContent = isMatch
-        ? `Food matched: the photo appears to show ${title}.`
-        : 'Food title and photo do not match. Choose an appropriate file.';
+        ? `Image matches the donation title: "${title}".`
+        : `Image does not match the donation title: "${title}". Choose a photo of this item.`;
     } catch (error) {
-      if (imageInput.files[0] !== image || titleInput.value.trim() !== title) return;
+      const currentCategory = document.getElementById('category-food').checked ? 'food' : 'clothes';
+      if (imageInput.files[0] !== image || titleInput.value.trim() !== title || currentCategory !== category) return;
       resultBox.className = 'small mt-2 fw-semibold text-danger';
-      foodClassifierPromise = null;
-      resultBox.textContent = 'Image check could not finish. You can still post the donation.';
+      imageClassifierPromise = null;
+      resultBox.textContent = 'Image check could not finish. Check your internet connection and try again before posting.';
     } finally {
       classificationInProgress = false;
-      if (document.getElementById('category-food').checked && imageInput.files[0] &&
-          (checkedImage !== imageInput.files[0] || checkedTitle !== titleInput.value.trim())) {
-        classifyFoodImage();
+      const currentCategory = document.getElementById('category-food').checked ? 'food' : 'clothes';
+      if (imageInput.files[0] &&
+          (checkedImage !== imageInput.files[0] ||
+           checkedTitle !== titleInput.value.trim() ||
+           checkedCategory !== currentCategory)) {
+        classifyDonationImage();
       }
     }
   }
@@ -438,37 +473,68 @@ document.addEventListener('DOMContentLoaded', function () {
   imageInput.addEventListener('change', () => {
     checkedImage = null;
     checkedTitle = null;
-    foodConfirmed = null;
-    classifyFoodImage();
+    checkedCategory = null;
+    imageConfirmed = null;
+    classifyDonationImage();
   });
   imageInput.addEventListener('invalid', () => {
     resultBox.className = 'small mt-2 fw-semibold text-danger';
-    resultBox.textContent = 'Choose a food photo so AI can check it against the title.';
+    resultBox.textContent = 'Choose a food photo so AI can check whether it matches the donation title.';
   });
   titleInput.addEventListener('input', () => {
     checkedImage = null;
     checkedTitle = null;
-    foodConfirmed = null;
-    if (imageInput.files.length && document.getElementById('category-food').checked) classifyFoodImage();
+    checkedCategory = null;
+    imageConfirmed = null;
+    window.clearTimeout(titleCheckTimer);
+    if (imageInput.files.length) {
+      titleCheckTimer = window.setTimeout(classifyDonationImage, 500);
+    }
   });
   document.querySelectorAll('input[name="category"]').forEach((categoryInput) => {
     categoryInput.addEventListener('change', () => {
       const isFood = document.getElementById('category-food').checked;
       imageInput.required = isFood;
       imageRequiredLabel.textContent = isFood ? '(Required for food)' : '(Optional for clothes)';
-      if (isFood) classifyFoodImage();
+      checkedImage = null;
+      checkedTitle = null;
+      checkedCategory = null;
+      imageConfirmed = null;
+      if (imageInput.files.length) classifyDonationImage();
       else resultBox.textContent = '';
     });
   });
   donationForm.addEventListener('submit', function (event) {
     const image = imageInput.files[0];
-    if (!document.getElementById('category-food').checked) return;
-    if (!image) {
+    const isFood = document.getElementById('category-food').checked;
+    if (isFood && !image) {
       event.preventDefault();
       resultBox.className = 'small mt-2 fw-semibold text-danger';
-      resultBox.textContent = 'Choose a food photo so AI can check it against the title.';
+      resultBox.textContent = 'Choose a photo so AI can check whether it matches the donation title.';
+      return;
+    }
+    if (!image) return;
+
+    const currentCategory = isFood ? 'food' : 'clothes';
+    const currentCheckMatches = (
+      checkedImage === image &&
+      checkedTitle === titleInput.value.trim() &&
+      checkedCategory === currentCategory
+    );
+    if (!currentCheckMatches || imageConfirmed !== true) {
+      event.preventDefault();
+      resultBox.className = 'small mt-2 fw-semibold text-warning-emphasis';
+      if (classificationInProgress) {
+        resultBox.textContent = 'Please wait for the image check to finish before posting.';
+      } else if (currentCheckMatches && imageConfirmed === false) {
+        resultBox.textContent = `Choose a photo that matches the donation title "${titleInput.value.trim()}".`;
+      } else {
+        resultBox.textContent = 'Check the selected photo before posting. Please wait for the check to finish.';
+        classifyDonationImage();
+      }
     }
   });
+  donationForm.addEventListener('submit', stopCamera);
   imageInput.required = document.getElementById('category-food').checked;
 
   const initLat = parseFloat(document.getElementById('latitude').value) || 16.1853;

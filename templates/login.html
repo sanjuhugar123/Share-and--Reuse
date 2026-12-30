@@ -29,7 +29,10 @@
               <label for="password" class="form-label fw-semibold text-secondary small">Password</label>
               <div class="input-group">
                 <span class="input-group-text bg-light text-muted border-end-0"><i class="bi bi-lock"></i></span>
-                <input type="password" class="form-control border-start-0" id="password" name="password" placeholder="••••••••" required>
+                <input type="password" class="form-control border-start-0" id="password" name="password" placeholder="••••••••" required autocomplete="current-password">
+                <button type="button" class="btn btn-outline-secondary" id="toggle-login-password" aria-label="Show password" aria-pressed="false">
+                  <i class="bi bi-eye" aria-hidden="true"></i>
+                </button>
               </div>
             </div>
 
@@ -51,4 +54,25 @@
     </div>
   </div>
 </div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  const passwordInput = document.getElementById('password');
+  const toggleButton = document.getElementById('toggle-login-password');
+  const icon = toggleButton.querySelector('i');
+
+  toggleButton.addEventListener('click', function () {
+    const showPassword = passwordInput.type === 'password';
+    passwordInput.type = showPassword ? 'text' : 'password';
+    toggleButton.setAttribute('aria-pressed', String(showPassword));
+    toggleButton.setAttribute(
+      'aria-label',
+      showPassword ? 'Hide password' : 'Show password'
+    );
+    icon.className = showPassword ? 'bi bi-eye-slash' : 'bi bi-eye';
+  });
+});
+</script>
 {% endblock %}
